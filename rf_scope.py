@@ -29,10 +29,23 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import deque
 from pathlib import Path
 from typing import Optional
+from urllib.parse import parse_qs
 
-__version__ = "3.0.0"
+__version__ = "3.0.1"
+
+HACKRF_RATES = (2_000_000, 4_000_000, 8_000_000, 10_000_000, 12_500_000, 16_000_000, 20_000_000)
+
+_ENV_BIN_MAP = {
+    "rtl_sdr": "RTL_SDR_BIN",
+    "rtl_test": "RTL_TEST_BIN",
+    "hackrf_transfer": "HACKRF_BIN",
+    "hackrf_info": "HACKRF_INFO_BIN",
+    "rtl_433": "RTL_433_BIN",
+    "arduino-cli": "ARDUINO_CLI_BIN",
+}
 
 
 def get_resource_dir() -> Path:
@@ -41,13 +54,16 @@ def get_resource_dir() -> Path:
     return base / "web"
 
 
+def get_app_root() -> Path:
+    """Resolve writable app root next to executable (frozen) or script file."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
 def get_captures_dir() -> Path:
     """Resolve writable captures folder next to executable or project root."""
-    if getattr(sys, "frozen", False):
-        root = Path(sys.executable).resolve().parent
-    else:
-        root = Path(__file__).resolve().parent
-    cap_dir = root / "captures"
+    cap_dir = get_app_root() / "captures"
     cap_dir.mkdir(parents=True, exist_ok=True)
     return cap_dir
 
@@ -57,6 +73,257 @@ def sanitize_filename(name: str, default: str = "capture.txt") -> str:
     base = Path(name or default).name
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
     return cleaned[:120] if cleaned else default
+
+
+def _windows_subprocess_flags() -> int:
+    if platform.system() == "Windows":
+        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return 0
+
+
+def _is_usable_executable(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if platform.system() == "Windows":
+        return True
+    return os.access(path, os.X_OK)
+
+
+def _candidate_tool_names(name: str) -> list[str]:
+    if platform.system() == "Windows" and not name.lower().endswith(".exe"):
+        return [f"{name}.exe", name]
+    return [name]
+
+
+def _common_sdr_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    app_root = get_app_root()
+    dirs.extend([app_root, app_root / "tools", app_root / "bin", app_root / "sdr"])
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp = Path(meipass)
+        dirs.extend([mp, mp / "tools", mp / "bin"])
+
+    if platform.system() == "Windows":
+        home = Path.home()
+        local_app = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+        prog_files = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+        prog_x86 = Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
+        dirs.extend([
+            prog_files / "HackRF",
+            prog_files / "HackRF" / "bin",
+            prog_files / "PothosSDR" / "bin",
+            prog_files / "radioconda" / "Library" / "bin",
+            prog_files / "rtl-sdr",
+            prog_files / "rtl-sdr" / "bin",
+            prog_files / "SDRangel",
+            prog_x86 / "PothosSDR" / "bin",
+            prog_x86 / "HackRF",
+            prog_x86 / "rtl-sdr",
+            Path(r"C:\hackrf"),
+            Path(r"C:\hackrf\bin"),
+            Path(r"C:\rtl-sdr"),
+            Path(r"C:\rtl-sdr\bin"),
+            Path(r"C:\tools\hackrf"),
+            Path(r"C:\tools\rtl-sdr"),
+            Path(r"C:\msys64\mingw64\bin"),
+            Path(r"C:\msys64\ucrt64\bin"),
+            Path(r"C:\msys64\usr\bin"),
+            home / "radioconda" / "Library" / "bin",
+            home / "miniforge3" / "Library" / "bin",
+            home / "miniconda3" / "Library" / "bin",
+            home / "anaconda3" / "Library" / "bin",
+            local_app / "Programs" / "HackRF",
+            local_app / "Programs" / "rtl-sdr",
+            local_app / "Programs" / "PothosSDR" / "bin",
+        ])
+    else:
+        dirs.extend([
+            Path("/usr/local/bin"),
+            Path("/usr/bin"),
+            Path("/opt/homebrew/bin"),
+            Path("/snap/bin"),
+            Path.home() / ".local" / "bin",
+        ])
+    return dirs
+
+
+def find_sdr_tool(name: str, custom_path: str = "", extra_dirs: Optional[list[Path]] = None) -> Optional[str]:
+    """Locate an SDR/CLI tool via custom path, env override, PATH, and common install folders."""
+    names = _candidate_tool_names(name)
+
+    def _check_entry(raw: str) -> Optional[str]:
+        cleaned = raw.strip().strip('"').strip("'")
+        if not cleaned:
+            return None
+        p = Path(cleaned).expanduser()
+        if p.is_file() and _is_usable_executable(p):
+            return str(p)
+        if p.is_dir():
+            for cand_name in names:
+                cand = p / cand_name
+                if _is_usable_executable(cand):
+                    return str(cand)
+        return None
+
+    if custom_path:
+        hit = _check_entry(custom_path)
+        if hit:
+            return hit
+
+    env_key = _ENV_BIN_MAP.get(name, "")
+    if env_key and os.environ.get(env_key):
+        hit = _check_entry(os.environ[env_key])
+        if hit:
+            return hit
+
+    for cand_name in names:
+        found = shutil.which(cand_name)
+        if found:
+            return found
+
+    search_dirs: list[Path] = []
+    if extra_dirs:
+        search_dirs.extend(extra_dirs)
+    search_dirs.extend(_common_sdr_dirs())
+
+    seen: set[str] = set()
+    for d in search_dirs:
+        key = str(d)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not d.is_dir():
+            continue
+        for cand_name in names:
+            cand = d / cand_name
+            if _is_usable_executable(cand):
+                return str(cand)
+    return None
+
+
+def diagnose_sdr_error(source: str, err_text: str) -> str:
+    """Return a concise OS-specific remediation hint for common HackRF / RTL-SDR failures."""
+    low = (err_text or "").lower()
+    is_win = platform.system() == "Windows"
+    tool = "hackrf_transfer" if source == "hackrf" else "rtl_sdr"
+
+    if "not found" in low and ("cli" in low or "path" in low or tool in low):
+        if is_win:
+            if source == "hackrf":
+                return (
+                    "Install HackRF tools (via Radioconda, PothosSDR, or hackrf releases), "
+                    "add the folder containing hackrf_transfer.exe to PATH, or set the custom executable path below."
+                )
+            return (
+                "Install RTL-SDR / Osmocom binaries (via Radioconda, PothosSDR, or librtlsdr), "
+                "add the folder containing rtl_sdr.exe to PATH, or set the custom executable path below."
+            )
+        pkg = "hackrf" if source == "hackrf" else "rtl-sdr"
+        return f"Install the CLI package (Linux: sudo apt install {pkg}) or set the custom executable path below."
+
+    if "hackrf_error_not_found" in low or "no hackrf boards found" in low or "hackrf_open() failed" in low:
+        if is_win:
+            return (
+                "HackRF One was not detected over USB. Use a data-capable USB cable, close other SDR apps, "
+                "and open Zadig to replace the HackRF Interface 0 driver with WinUSB."
+            )
+        return (
+            "HackRF One was not detected over USB. Check the USB data cable, verify with 'lsusb' and 'hackrf_info', "
+            "and confirm udev permissions for the plugdev group."
+        )
+
+    if "libusb_error_access" in low or "permission denied" in low:
+        if is_win:
+            return (
+                "USB access was denied. Close SDR#, SDR++, HDSDR, or Universal Radio Hacker, "
+                "then reinstall the WinUSB driver via Zadig."
+            )
+        return (
+            "USB permission denied. Add your user to 'plugdev' and install SDR udev rules "
+            "(then unplug/replug the device or run sudo udevadm control --reload-rules)."
+        )
+
+    if (
+        "libusb_error_busy" in low
+        or "resource busy" in low
+        or "kernel driver is active" in low
+        or "usb_claim_interface" in low
+    ):
+        if is_win:
+            return (
+                "The SDR is currently claimed by another app (SDR#, SDR++, HDSDR, GQRX, or URH). "
+                "Close it and click Retry Start."
+            )
+        if source == "rtl_sdr":
+            return (
+                "The RTL-SDR is busy or claimed by Linux DVB driver 'dvb_usb_rtl28xxu'. "
+                "Close other SDR apps and run: sudo rmmod dvb_usb_rtl28xxu rtl2832"
+            )
+        return "The HackRF is busy in another process. Close other SDR apps and click Retry Start."
+
+    if "no supported devices found" in low:
+        if is_win:
+            return (
+                "No RTL-SDR dongle detected. Verify the USB port and use Zadig to bind "
+                "'Bulk-In, Interface (Interface 0)' to WinUSB."
+            )
+        return "No RTL-SDR dongle detected. Check 'lsusb' and run 'rtl_test -t' to verify driver binding."
+
+    if "sample rate" in low or "invalid" in low or "unsupported" in low:
+        if source == "hackrf":
+            return "HackRF One requires 2, 4, 8, 10, 12.5, 16, or 20 MS/s with LNA gain in steps of 8 dB (0-40) and VGA in steps of 2 dB (0-62)."
+        return "RTL-SDR supports sample rates between 225 kS/s and 2.4 MS/s."
+
+    if is_win:
+        return "Verify the USB data cable, close other SDR software, and confirm the WinUSB driver in Zadig."
+    return "Verify the USB data cable, close other SDR software, and check 'dmesg' or CLI tool output."
+
+
+def _run_short_probe(cmd: list[str], timeout_sec: float = 2.5) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+            creationflags=_windows_subprocess_flags(),
+        )
+        combined = "\n".join(part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip())
+        return int(proc.returncode), combined
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        combined = "\n".join(part.strip() for part in (out, err) if part and part.strip())
+        return -1, combined
+    except OSError as exc:
+        return -2, str(exc)
+
+
+def quantize_hackrf_gains(
+    gain: float = 0.0,
+    lna_gain: Optional[float] = None,
+    vga_gain: Optional[float] = None,
+    amp_enable: bool = False,
+) -> tuple[int, int, int]:
+    """Return valid HackRF (lna_db, vga_db, amp_flag) aligned to hardware steps."""
+    if lna_gain is None:
+        raw_lna = 16.0 if gain <= 0 else gain
+    else:
+        raw_lna = lna_gain
+    lna = max(0, min(40, int(round(raw_lna / 8.0) * 8)))
+
+    raw_vga = 20.0 if vga_gain is None else vga_gain
+    vga = max(0, min(62, int(round(raw_vga / 2.0) * 2)))
+    amp = 1 if amp_enable else 0
+    return lna, vga, amp
+
+
+def normalize_hackrf_rate(sample_rate: int) -> int:
+    """Snap sample rate to the nearest valid HackRF One rate (2-20 MS/s)."""
+    clamped = max(2_000_000, min(20_000_000, int(sample_rate)))
+    return min(HACKRF_RATES, key=lambda r: abs(r - clamped))
 
 
 def detect_serial_ports() -> tuple[list[str], str]:
@@ -81,22 +348,193 @@ def detect_serial_ports() -> tuple[list[str], str]:
         return [], "Install optional 'pyserial' to enumerate COM ports."
 
 
+def probe_sdr_hardware(
+    custom_paths: Optional[dict] = None,
+    active_source: str = "",
+) -> dict:
+    """Discover SDR CLI binaries and run safe read-only USB device probes."""
+    cp = custom_paths or {}
+    rtl_custom = str(cp.get("rtl_sdr_bin") or cp.get("rtl_sdr") or "").strip()
+    hackrf_custom = str(cp.get("hackrf_bin") or cp.get("hackrf_transfer") or "").strip()
+
+    rtl_p = Path(rtl_custom).expanduser() if rtl_custom else None
+    hr_p = Path(hackrf_custom).expanduser() if hackrf_custom else None
+    rtl_extra = [rtl_p if rtl_p.is_dir() else rtl_p.parent] if rtl_p else None
+    hr_extra = [hr_p if hr_p.is_dir() else hr_p.parent] if hr_p else None
+
+    rtl_bin = find_sdr_tool("rtl_sdr", rtl_custom)
+    rtl_test_bin = find_sdr_tool("rtl_test", "", extra_dirs=rtl_extra)
+    hackrf_bin = find_sdr_tool("hackrf_transfer", hackrf_custom)
+    hackrf_info_bin = find_sdr_tool("hackrf_info", "", extra_dirs=hr_extra)
+    rtl_433_bin = find_sdr_tool("rtl_433")
+    arduino_bin = find_sdr_tool("arduino-cli")
+
+    # Probe HackRF without touching USB if RF Scope is actively streaming it.
+    if active_source == "hackrf":
+        hackrf_status = {
+            "cli_found": bool(hackrf_bin),
+            "exe": hackrf_bin or "",
+            "info_exe": hackrf_info_bin or "",
+            "device_detected": True,
+            "busy_by_app": True,
+            "detail": "HackRF One is actively streaming in RF Scope.",
+            "hint": "",
+        }
+    elif not hackrf_bin:
+        hackrf_status = {
+            "cli_found": False,
+            "exe": "",
+            "info_exe": hackrf_info_bin or "",
+            "device_detected": False,
+            "busy_by_app": False,
+            "detail": "hackrf_transfer CLI not found on PATH or standard install directories.",
+            "hint": diagnose_sdr_error("hackrf", "hackrf_transfer CLI not found on PATH"),
+        }
+    elif not hackrf_info_bin:
+        hackrf_status = {
+            "cli_found": True,
+            "exe": hackrf_bin,
+            "info_exe": "",
+            "device_detected": None,
+            "busy_by_app": False,
+            "detail": f"Found {hackrf_bin}. Install hackrf_info for pre-flight USB probe, or click Start Stream.",
+            "hint": "",
+        }
+    else:
+        rc, out = _run_short_probe([hackrf_info_bin], timeout_sec=2.5)
+        if rc == 0 and "found hackrf" in out.lower():
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            summary = next((ln for ln in lines if "firmware version" in ln.lower()), "")
+            serial_ln = next((ln for ln in lines if "serial number" in ln.lower()), "")
+            detail = " | ".join(p for p in ("HackRF One detected", summary, serial_ln) if p)
+            hackrf_status = {
+                "cli_found": True,
+                "exe": hackrf_bin,
+                "info_exe": hackrf_info_bin,
+                "device_detected": True,
+                "busy_by_app": False,
+                "detail": detail,
+                "hint": "",
+            }
+        else:
+            err_line = out.strip().splitlines()[-1] if out.strip() else f"hackrf_info exited with code {rc}"
+            hackrf_status = {
+                "cli_found": True,
+                "exe": hackrf_bin,
+                "info_exe": hackrf_info_bin,
+                "device_detected": False,
+                "busy_by_app": False,
+                "detail": err_line[:260],
+                "hint": diagnose_sdr_error("hackrf", out or err_line),
+            }
+
+    # Probe RTL-SDR without touching USB if RF Scope is actively streaming it.
+    if active_source == "rtl_sdr":
+        rtl_status = {
+            "cli_found": bool(rtl_bin),
+            "exe": rtl_bin or "",
+            "info_exe": rtl_test_bin or "",
+            "device_detected": True,
+            "busy_by_app": True,
+            "detail": "RTL-SDR is actively streaming in RF Scope.",
+            "hint": "",
+        }
+    elif not rtl_bin:
+        rtl_status = {
+            "cli_found": False,
+            "exe": "",
+            "info_exe": rtl_test_bin or "",
+            "device_detected": False,
+            "busy_by_app": False,
+            "detail": "rtl_sdr CLI not found on PATH or standard install directories.",
+            "hint": diagnose_sdr_error("rtl_sdr", "rtl_sdr CLI not found on PATH"),
+        }
+    elif not rtl_test_bin:
+        rtl_status = {
+            "cli_found": True,
+            "exe": rtl_bin,
+            "info_exe": "",
+            "device_detected": None,
+            "busy_by_app": False,
+            "detail": f"Found {rtl_bin}. Install rtl_test for pre-flight USB probe, or click Start Stream.",
+            "hint": "",
+        }
+    else:
+        rc, out = _run_short_probe([rtl_test_bin, "-t"], timeout_sec=2.5)
+        low = out.lower()
+        found_match = re.search(r"found\s+(\d+)\s+device", low)
+        n_dev = int(found_match.group(1)) if found_match else 0
+        if n_dev > 0 and "usb_claim_interface" not in low and "permission denied" not in low and "resource busy" not in low:
+            dev_line = next((ln.strip() for ln in out.splitlines() if re.match(r"^\s*0:\s+", ln)), "")
+            detail = f"RTL-SDR detected ({dev_line})" if dev_line else f"Found {n_dev} RTL-SDR device(s)."
+            rtl_status = {
+                "cli_found": True,
+                "exe": rtl_bin,
+                "info_exe": rtl_test_bin,
+                "device_detected": True,
+                "busy_by_app": False,
+                "detail": detail[:260],
+                "hint": "",
+            }
+        else:
+            err_line = out.strip().splitlines()[-1] if out.strip() else f"rtl_test exited with code {rc}"
+            rtl_status = {
+                "cli_found": True,
+                "exe": rtl_bin,
+                "info_exe": rtl_test_bin,
+                "device_detected": False,
+                "busy_by_app": False,
+                "detail": err_line[:260],
+                "hint": diagnose_sdr_error("rtl_sdr", out or err_line),
+            }
+
+    return {
+        "ok": True,
+        "platform": f"{platform.system()} {platform.release()}",
+        "tools": {
+            "rtl_sdr": bool(rtl_bin),
+            "hackrf_transfer": bool(hackrf_bin),
+            "rtl_433": bool(rtl_433_bin),
+            "arduino_cli": bool(arduino_bin),
+        },
+        "tool_paths": {
+            "rtl_sdr": rtl_bin or "",
+            "rtl_test": rtl_test_bin or "",
+            "hackrf_transfer": hackrf_bin or "",
+            "hackrf_info": hackrf_info_bin or "",
+            "rtl_433": rtl_433_bin or "",
+            "arduino_cli": arduino_bin or "",
+        },
+        "devices": {
+            "hackrf": hackrf_status,
+            "rtl_sdr": rtl_status,
+        },
+    }
+
+
 class LiveSDRStreamer:
-    """Background stdout reader for continuous rtl_sdr / hackrf_transfer IQ streaming."""
+    """Background unbuffered stdout reader for continuous rtl_sdr / hackrf_transfer IQ streaming."""
 
     def __init__(self, chunk_samples: int = 4096) -> None:
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._thread: Optional[threading.Thread] = None
+        self._stderr_thread: Optional[threading.Thread] = None
         self._running = False
         self._source = ""
         self._format = "cu8"
         self._freq_hz = 433_920_000
         self._sample_rate = 250_000
-        self._chunk_bytes = chunk_samples * 2
+        self._chunk_bytes = max(512, chunk_samples * 2)
+        if self._chunk_bytes & 1:
+            self._chunk_bytes += 1
         self._latest_chunk: bytes = b""
         self._seq = 0
+        self._bytes_total = 0
+        self._exe_path = ""
         self._error = ""
+        self._hint = ""
+        self._stderr_buf: deque[str] = deque(maxlen=40)
 
     def status(self) -> dict:
         with self._lock:
@@ -107,7 +545,10 @@ class LiveSDRStreamer:
                 "freq_mhz": round(self._freq_hz / 1_000_000, 6),
                 "sample_rate": self._sample_rate,
                 "seq": self._seq,
+                "bytes_total": self._bytes_total,
+                "exe": self._exe_path,
                 "error": self._error,
+                "hint": self._hint,
             }
 
     def latest_frame(self) -> dict:
@@ -120,97 +561,233 @@ class LiveSDRStreamer:
                 "freq_mhz": round(self._freq_hz / 1_000_000, 6),
                 "sample_rate": self._sample_rate,
                 "seq": self._seq,
+                "bytes_total": self._bytes_total,
+                "exe": self._exe_path,
                 "iq_b64": payload,
                 "error": self._error,
+                "hint": self._hint,
             }
 
-    def start(self, source: str, freq_mhz: float, sample_rate: int, gain: float = 0.0) -> tuple[bool, str]:
+    def start(
+        self,
+        source: str,
+        freq_mhz: float,
+        sample_rate: int,
+        gain: float = 0.0,
+        custom_bin: str = "",
+        lna_gain: Optional[float] = None,
+        vga_gain: Optional[float] = None,
+        amp_enable: bool = False,
+    ) -> tuple[bool, str, str, str]:
+        """Start streaming IQ. Returns (ok, message, hint, exe_path)."""
         self.stop()
         if not (300.0 <= freq_mhz <= 928.0):
-            return False, "Sub-GHz live tuner range is 300.0 to 928.0 MHz."
+            return False, "Sub-GHz live tuner range is 300.0 to 928.0 MHz.", "", ""
+
+        freq_hz = int(round(freq_mhz * 1_000_000))
         if source == "rtl_sdr":
-            exe = shutil.which("rtl_sdr")
+            exe = find_sdr_tool("rtl_sdr", custom_bin)
             if not exe:
-                return False, "rtl_sdr CLI not found on PATH."
+                msg = "rtl_sdr CLI not found on PATH or standard install directories."
+                hint = diagnose_sdr_error("rtl_sdr", msg)
+                self._record_failure(source, freq_hz, sample_rate, "", msg, hint)
+                return False, msg, hint, ""
             if not (225_000 <= sample_rate <= 2_400_000):
-                return False, "RTL-SDR sample rate must be between 225000 and 2400000 Hz."
-            cmd = [exe, "-f", str(int(freq_mhz * 1_000_000)), "-s", str(sample_rate)]
+                return False, "RTL-SDR sample rate must be between 225000 and 2400000 Hz.", diagnose_sdr_error("rtl_sdr", "sample rate"), exe
+            cmd = [exe, "-f", str(freq_hz), "-s", str(sample_rate)]
             if gain > 0:
-                cmd += ["-g", f"{gain:.1f}"]
+                cmd += ["-g", f"{min(49.6, gain):.1f}"]
             cmd.append("-")
             fmt = "cu8"
         elif source == "hackrf":
-            exe = shutil.which("hackrf_transfer")
+            exe = find_sdr_tool("hackrf_transfer", custom_bin)
             if not exe:
-                return False, "hackrf_transfer CLI not found on PATH."
-            hr_rate = max(2_000_000, min(20_000_000, sample_rate))
-            cmd = [exe, "-f", str(int(freq_mhz * 1_000_000)), "-s", str(hr_rate), "-r", "-"]
-            if gain > 0:
-                cmd += ["-l", str(int(min(40, gain))), "-g", "20"]
+                msg = "hackrf_transfer CLI not found on PATH or standard install directories."
+                hint = diagnose_sdr_error("hackrf", msg)
+                self._record_failure(source, freq_hz, sample_rate, "", msg, hint)
+                return False, msg, hint, ""
+            hr_rate = normalize_hackrf_rate(sample_rate)
+            lna, vga, amp = quantize_hackrf_gains(gain=gain, lna_gain=lna_gain, vga_gain=vga_gain, amp_enable=amp_enable)
+            cmd = [
+                exe,
+                "-f", str(freq_hz),
+                "-s", str(hr_rate),
+                "-a", str(amp),
+                "-l", str(lna),
+                "-g", str(vga),
+                "-r", "-",
+            ]
             sample_rate = hr_rate
             fmt = "cs8"
         else:
-            return False, f"Unsupported live source '{source}'."
+            return False, f"Unsupported live source '{source}'.", "", ""
 
         try:
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                bufsize=self._chunk_bytes,
+                bufsize=0,
+                creationflags=_windows_subprocess_flags(),
             )
         except OSError as exc:
-            return False, str(exc)
+            msg = str(exc)
+            hint = diagnose_sdr_error(source, msg)
+            self._record_failure(source, freq_hz, sample_rate, exe, msg, hint)
+            return False, msg, hint, exe
 
         with self._lock:
             self._proc = proc
             self._running = True
             self._source = source
             self._format = fmt
-            self._freq_hz = int(freq_mhz * 1_000_000)
+            self._freq_hz = freq_hz
             self._sample_rate = sample_rate
             self._latest_chunk = b""
             self._seq = 0
+            self._bytes_total = 0
+            self._exe_path = exe
             self._error = ""
+            self._hint = ""
+            self._stderr_buf.clear()
 
-        self._thread = threading.Thread(target=self._reader_loop, args=(proc,), daemon=True)
-        self._thread.start()
-        return True, "started"
+        stderr_thread = threading.Thread(target=self._stderr_loop, args=(proc,), daemon=True)
+        reader_thread = threading.Thread(target=self._reader_loop, args=(proc, source), daemon=True)
+        self._stderr_thread = stderr_thread
+        self._thread = reader_thread
+        stderr_thread.start()
+        reader_thread.start()
 
-    def _reader_loop(self, proc: subprocess.Popen[bytes]) -> None:
-        stdout = proc.stdout
-        if stdout is None:
+        # Verify process stayed alive or already delivered IQ before reporting success.
+        deadline = time.monotonic() + 0.35
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                stderr_thread.join(timeout=0.35)
+                err_msg = self._format_stderr(source, proc.returncode)
+                hint = diagnose_sdr_error(source, err_msg)
+                self.stop()
+                self._record_failure(source, freq_hz, sample_rate, exe, err_msg, hint)
+                return False, err_msg, hint, exe
+            with self._lock:
+                if self._seq > 0:
+                    return True, "streaming", "", exe
+            time.sleep(0.02)
+
+        return True, "started", "", exe
+
+    def _record_failure(self, source: str, freq_hz: int, sample_rate: int, exe: str, err: str, hint: str) -> None:
+        with self._lock:
+            self._running = False
+            self._source = source
+            self._freq_hz = freq_hz
+            self._sample_rate = sample_rate
+            self._exe_path = exe
+            self._error = err
+            self._hint = hint
+
+    def _format_stderr(self, source: str, returncode: Optional[int]) -> str:
+        with self._lock:
+            lines = [ln for ln in self._stderr_buf if ln]
+        joined = " | ".join(lines).strip()
+        if joined:
+            return joined[-400:]
+        tool = "hackrf_transfer" if source == "hackrf" else "rtl_sdr"
+        return f"{tool} exited immediately with code {returncode}."
+
+    def _stderr_loop(self, proc: subprocess.Popen[bytes]) -> None:
+        stderr = proc.stderr
+        if stderr is None:
             return
+        pending = ""
         try:
             while True:
-                data = stdout.read(self._chunk_bytes)
+                data = stderr.read(4096)
                 if not data:
                     break
+                text = pending + data.decode("utf-8", errors="replace")
+                lines = re.split(r"[\r\n]+", text)
+                pending = lines.pop() if lines else ""
                 with self._lock:
                     if self._proc is not proc:
                         break
-                    self._latest_chunk = data
-                    self._seq += 1
+                    for ln in lines:
+                        s = ln.strip()
+                        if s:
+                            self._stderr_buf.append(s)
         except OSError:
             pass
         finally:
-            err_msg = ""
-            if proc.stderr is not None:
-                try:
-                    raw_err = proc.stderr.read().decode("utf-8", errors="replace").strip()
-                    err_msg = raw_err[-300:] if raw_err else ""
-                except OSError:
-                    pass
+            if pending.strip():
+                with self._lock:
+                    if self._proc is proc:
+                        self._stderr_buf.append(pending.strip())
+
+    def _reader_loop(self, proc: subprocess.Popen[bytes], source: str) -> None:
+        stdout = proc.stdout
+        if stdout is None:
+            return
+        carry = b""
+        rolling = bytearray()
+        target = self._chunk_bytes  # even byte count
+        min_publish = min(target, 2048)
+        try:
+            while True:
+                # Drain large bursts continuously so 2-20 MS/s HackRF pipes never stall.
+                chunk = stdout.read(65536)
+                if not chunk:
+                    break
+                if carry:
+                    chunk = carry + chunk
+                    carry = b""
+                if len(chunk) & 1:
+                    carry = chunk[-1:]
+                    chunk = chunk[:-1]
+                if not chunk:
+                    continue
+                if len(chunk) >= target:
+                    rolling = bytearray(chunk[-target:])
+                else:
+                    rolling.extend(chunk)
+                    if len(rolling) > target:
+                        del rolling[:-target]
+                if len(rolling) >= min_publish:
+                    snap = bytes(rolling)
+                    with self._lock:
+                        if self._proc is not proc:
+                            break
+                        self._latest_chunk = snap
+                        self._seq += 1
+                        self._bytes_total += len(chunk)
+        except OSError:
+            pass
+        finally:
+            stderr_thread = self._stderr_thread
+            if stderr_thread is not None and stderr_thread.is_alive():
+                stderr_thread.join(timeout=0.3)
+            rc = proc.poll()
             with self._lock:
                 if self._proc is proc:
                     self._running = False
-                    if proc.poll() not in (0, None) and err_msg:
+                    if rc not in (0, None):
+                        lines = [ln for ln in self._stderr_buf if ln]
+                        err_msg = " | ".join(lines).strip()[-400:] if lines else f"{source} exited with code {rc}."
                         self._error = err_msg
+                        self._hint = diagnose_sdr_error(source, err_msg)
+                    elif self._seq == 0 and not self._error:
+                        lines = [ln for ln in self._stderr_buf if ln]
+                        err_msg = " | ".join(lines).strip()[-400:] if lines else f"{source} closed stdout without sending IQ data."
+                        self._error = err_msg
+                        self._hint = diagnose_sdr_error(source, err_msg)
 
     def stop(self) -> None:
         with self._lock:
             proc = self._proc
+            t_out = self._thread
+            t_err = self._stderr_thread
             self._proc = None
+            self._thread = None
+            self._stderr_thread = None
             self._running = False
         if proc is not None:
             try:
@@ -219,8 +796,19 @@ class LiveSDRStreamer:
             except (OSError, subprocess.TimeoutExpired):
                 try:
                     proc.kill()
-                except OSError:
+                    proc.wait(timeout=1.0)
+                except (OSError, subprocess.TimeoutExpired):
                     pass
+            cur = threading.current_thread()
+            for th in (t_out, t_err):
+                if th is not None and th is not cur and th.is_alive():
+                    th.join(timeout=0.5)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
 
 
 def find_free_port(host: str, preferred: int) -> int:
@@ -309,10 +897,20 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
             except (ValueError, json.JSONDecodeError):
                 return None
 
+        def _active_hw_source(self) -> str:
+            st = streamer.status()
+            return str(st["source"]) if st.get("running") else ""
+
         def do_GET(self) -> None:
-            route = self.path.split("?", 1)[0]
+            parts = self.path.split("?", 1)
+            route = parts[0]
+            query = parse_qs(parts[1]) if len(parts) > 1 else {}
 
             if route == "/api/health":
+                rtl_p = find_sdr_tool("rtl_sdr")
+                hr_p = find_sdr_tool("hackrf_transfer")
+                r433_p = find_sdr_tool("rtl_433")
+                ard_p = find_sdr_tool("arduino-cli")
                 self._send_json(
                     200,
                     {
@@ -324,14 +922,28 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                         "python": platform.python_version(),
                         "captures_dir": str(captures_dir),
                         "tools": {
-                            "rtl_sdr": shutil.which("rtl_sdr") is not None,
-                            "hackrf_transfer": shutil.which("hackrf_transfer") is not None,
-                            "rtl_433": shutil.which("rtl_433") is not None,
-                            "arduino_cli": shutil.which("arduino-cli") is not None,
+                            "rtl_sdr": bool(rtl_p),
+                            "hackrf_transfer": bool(hr_p),
+                            "rtl_433": bool(r433_p),
+                            "arduino_cli": bool(ard_p),
+                        },
+                        "tool_paths": {
+                            "rtl_sdr": rtl_p or "",
+                            "hackrf_transfer": hr_p or "",
+                            "rtl_433": r433_p or "",
+                            "arduino_cli": ard_p or "",
                         },
                         "live": streamer.status(),
                     },
                 )
+                return
+
+            if route == "/api/probe-sdr":
+                cp = {
+                    "rtl_sdr_bin": (query.get("rtl_sdr_bin") or [""])[0],
+                    "hackrf_bin": (query.get("hackrf_bin") or [""])[0],
+                }
+                self._send_json(200, probe_sdr_hardware(cp, active_source=self._active_hw_source()))
                 return
 
             if route == "/api/serial-ports":
@@ -355,6 +967,17 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                 )
                 self._send_json(200, {"ok": True, "files": files[:50]})
                 return
+
+            if route == "/sdr_bridge.py":
+                bridge = get_app_root() / "sdr_bridge.py"
+                if bridge.is_file():
+                    data = bridge.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/x-python; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
 
             # Static web files (strictly confined inside web_dir)
             rel = "index.html" if route in ("/", "") else route.lstrip("/")
@@ -390,18 +1013,56 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                 self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                 return
 
+            if route == "/api/probe-sdr":
+                self._send_json(200, probe_sdr_hardware(body, active_source=self._active_hw_source()))
+                return
+
             if route == "/api/live-start":
                 try:
-                    source = str(body.get("source", "rtl_sdr"))
+                    source = str(body.get("source", "rtl_sdr")).strip()
                     freq_mhz = float(body.get("freq_mhz", 433.92))
-                    rate = int(body.get("sample_rate", 250000))
+                    rate = int(body.get("sample_rate", 2_000_000 if source == "hackrf" else 250_000))
                     gain = float(body.get("gain", 0.0))
+                    lna_raw = body.get("lna_gain", None)
+                    vga_raw = body.get("vga_gain", None)
+                    lna_gain = float(lna_raw) if lna_raw not in (None, "") else None
+                    vga_gain = float(vga_raw) if vga_raw not in (None, "") else None
+                    amp_enable = bool(body.get("amp_enable", False))
+                    custom_bin = str(body.get("custom_bin", "") or "").strip()
+                    if not custom_bin:
+                        custom_bin = str(
+                            body.get("hackrf_bin" if source == "hackrf" else "rtl_sdr_bin", "") or ""
+                        ).strip()
                 except (TypeError, ValueError):
                     self._send_json(400, {"ok": False, "error": "Invalid numeric parameters"})
                     return
-                ok, msg = streamer.start(source, freq_mhz, rate, gain)
+                ok, msg, hint, exe = streamer.start(
+                    source,
+                    freq_mhz,
+                    rate,
+                    gain=gain,
+                    custom_bin=custom_bin,
+                    lna_gain=lna_gain,
+                    vga_gain=vga_gain,
+                    amp_enable=amp_enable,
+                )
                 if not ok:
-                    self._send_json(400 if "range" in msg or "rate" in msg or "Unsupported" in msg else 501, {"ok": False, "error": msg})
+                    if "range" in msg or "rate" in msg or "Unsupported" in msg:
+                        code = 400
+                    elif "not found" in msg.lower():
+                        code = 501
+                    else:
+                        code = 500
+                    self._send_json(
+                        code,
+                        {
+                            "ok": False,
+                            "source": source,
+                            "exe": exe,
+                            "error": msg,
+                            "hint": hint,
+                        },
+                    )
                     return
                 self._send_json(200, {"ok": True, **streamer.status()})
                 return
@@ -433,14 +1094,13 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                 return
 
             if route == "/api/capture-rtlsdr":
-                rtl_bin = shutil.which("rtl_sdr")
+                custom_bin = str(body.get("custom_bin") or body.get("rtl_sdr_bin") or "").strip()
+                rtl_bin = find_sdr_tool("rtl_sdr", custom_bin)
                 if not rtl_bin:
+                    msg = "rtl_sdr CLI not found on PATH or standard install directories."
                     self._send_json(
                         501,
-                        {
-                            "ok": False,
-                            "error": "rtl_sdr CLI not found. Install RTL-SDR drivers (Linux: apt install rtl-sdr, Windows: librtlsdr).",
-                        },
+                        {"ok": False, "error": msg, "hint": diagnose_sdr_error("rtl_sdr", msg)},
                     )
                     return
 
@@ -448,6 +1108,7 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                     freq_mhz = float(body.get("freq_mhz", 433.92))
                     rate = int(body.get("sample_rate", 250000))
                     sec = float(body.get("duration_sec", 0.5))
+                    gain = float(body.get("gain", 0.0))
                 except (TypeError, ValueError):
                     self._send_json(400, {"ok": False, "error": "Invalid numeric parameters"})
                     return
@@ -465,12 +1126,87 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                     f"rtlsdr_{freq_mhz:.3f}MHz_{int(rate // 1000)}kSps_{int(time.time())}.cu8"
                 )
                 out_path = captures_dir / fname
+                cmd = [rtl_bin, "-f", str(int(round(freq_mhz * 1_000_000))), "-s", str(rate)]
+                if gain > 0:
+                    cmd += ["-g", f"{min(49.6, gain):.1f}"]
+                cmd += ["-n", str(n_samples), str(out_path)]
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=max(10.0, sec + 8.0),
+                        check=False,
+                        creationflags=_windows_subprocess_flags(),
+                    )
+                except subprocess.TimeoutExpired:
+                    self._send_json(504, {"ok": False, "error": "rtl_sdr capture timed out"})
+                    return
+
+                if proc.returncode != 0 or not out_path.exists():
+                    err = (proc.stderr or proc.stdout or "rtl_sdr returned non-zero exit status").strip()
+                    self._send_json(
+                        500,
+                        {"ok": False, "error": err[:350], "hint": diagnose_sdr_error("rtl_sdr", err)},
+                    )
+                    return
+
+                raw = out_path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("X-Capture-Filename", fname)
+                self.send_header("X-Capture-Format", "cu8")
+                self.send_header("X-Capture-Rate", str(rate))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if route == "/api/capture-hackrf":
+                custom_bin = str(body.get("custom_bin") or body.get("hackrf_bin") or "").strip()
+                hr_bin = find_sdr_tool("hackrf_transfer", custom_bin)
+                if not hr_bin:
+                    msg = "hackrf_transfer CLI not found on PATH or standard install directories."
+                    self._send_json(
+                        501,
+                        {"ok": False, "error": msg, "hint": diagnose_sdr_error("hackrf", msg)},
+                    )
+                    return
+
+                try:
+                    freq_mhz = float(body.get("freq_mhz", 433.92))
+                    rate = normalize_hackrf_rate(int(body.get("sample_rate", 2_000_000)))
+                    sec = float(body.get("duration_sec", 0.3))
+                    gain = float(body.get("gain", 0.0))
+                    lna_raw = body.get("lna_gain", None)
+                    vga_raw = body.get("vga_gain", None)
+                    lna_gain = float(lna_raw) if lna_raw not in (None, "") else None
+                    vga_gain = float(vga_raw) if vga_raw not in (None, "") else None
+                    amp_enable = bool(body.get("amp_enable", False))
+                except (TypeError, ValueError):
+                    self._send_json(400, {"ok": False, "error": "Invalid numeric parameters"})
+                    return
+
+                if not (300.0 <= freq_mhz <= 928.0):
+                    self._send_json(400, {"ok": False, "error": "Sub-GHz capture range is 300.0 to 928.0 MHz"})
+                    return
+                sec = max(0.05, min(2.0, sec))
+                n_samples = min(2_000_000, max(16384, int(rate * sec)))
+                lna, vga, amp = quantize_hackrf_gains(gain=gain, lna_gain=lna_gain, vga_gain=vga_gain, amp_enable=amp_enable)
+
+                fname = sanitize_filename(
+                    f"hackrf_{freq_mhz:.3f}MHz_{int(round(rate / 1_000_000))}MSps_{int(time.time())}.cs8"
+                )
+                out_path = captures_dir / fname
                 cmd = [
-                    rtl_bin,
-                    "-f", str(int(freq_mhz * 1_000_000)),
+                    hr_bin,
+                    "-f", str(int(round(freq_mhz * 1_000_000))),
                     "-s", str(rate),
+                    "-a", str(amp),
+                    "-l", str(lna),
+                    "-g", str(vga),
                     "-n", str(n_samples),
-                    str(out_path),
+                    "-r", str(out_path),
                 ]
                 try:
                     proc = subprocess.run(
@@ -479,14 +1215,18 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                         text=True,
                         timeout=max(10.0, sec + 8.0),
                         check=False,
+                        creationflags=_windows_subprocess_flags(),
                     )
                 except subprocess.TimeoutExpired:
-                    self._send_json(504, {"ok": False, "error": "rtl_sdr capture timed out"})
+                    self._send_json(504, {"ok": False, "error": "hackrf_transfer capture timed out"})
                     return
 
                 if proc.returncode != 0 or not out_path.exists():
-                    err = (proc.stderr or proc.stdout or "rtl_sdr returned non-zero exit status").strip()
-                    self._send_json(500, {"ok": False, "error": err[:300]})
+                    err = (proc.stderr or proc.stdout or "hackrf_transfer returned non-zero exit status").strip()
+                    self._send_json(
+                        500,
+                        {"ok": False, "error": err[:350], "hint": diagnose_sdr_error("hackrf", err)},
+                    )
                     return
 
                 raw = out_path.read_bytes()
@@ -494,6 +1234,8 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("X-Capture-Filename", fname)
+                self.send_header("X-Capture-Format", "cs8")
+                self.send_header("X-Capture-Rate", str(rate))
                 self.end_headers()
                 self.wfile.write(raw)
                 return
@@ -537,11 +1279,13 @@ def main() -> int:
 
     httpd, actual_port = create_server(host=args.host, port=args.port)
     url = f"http://{args.host}:{actual_port}/"
+    rtl_p = find_sdr_tool("rtl_sdr")
+    hr_p = find_sdr_tool("hackrf_transfer")
     print(f"RF Scope v{__version__} (Sub-GHz) running at {url}")
     print(f"Platform : {platform.system()} {platform.release()} (Python {platform.python_version()})")
     print(f"Captures : {get_captures_dir()}")
-    print(f"RTL-SDR  : {'available' if shutil.which('rtl_sdr') else 'not found'}")
-    print(f"HackRF   : {'available' if shutil.which('hackrf_transfer') else 'not found'}")
+    print(f"RTL-SDR  : {rtl_p or 'not found'}")
+    print(f"HackRF   : {hr_p or 'not found'}")
     print("Press Ctrl+C to stop.")
 
     if not args.no_browser:

@@ -136,10 +136,14 @@
               <option value="500000">500 kS/s (500 kHz)</option>
               <option value="1000000">1.0 MS/s (1 MHz)</option>
               <option value="2000000">2.0 MS/s (2 MHz)</option>
+              <option value="4000000">4.0 MS/s (HackRF)</option>
+              <option value="8000000">8.0 MS/s (HackRF)</option>
+              <option value="10000000">10.0 MS/s (HackRF)</option>
+              <option value="20000000">20.0 MS/s (HackRF)</option>
             </select>
           </label>
           <label class="field">
-            <span class="field-label">RF Gain (0 = Auto)</span>
+            <span id="liveGainLabel" class="field-label">RF Gain (0 = Auto)</span>
             <input id="liveGainInput" type="number" step="1" min="0" max="49" value="0" class="input mono" />
           </label>
           <label class="field">
@@ -154,6 +158,41 @@
               <option value="4096">4096 pt</option>
             </select>
           </label>
+        </div>
+
+        <div id="liveHackrfBar" class="subbox row-between hidden" style="gap:10px;">
+          <span class="field-label fw-600">HackRF RX Gains</span>
+          <div class="row" style="gap:12px;">
+            <label class="row" style="gap:6px;">
+              <span class="field-label">VGA (0-62 dB, step 2)</span>
+              <input id="liveVgaInput" type="number" step="2" min="0" max="62" value="20" class="input mono" style="width:74px;" />
+            </label>
+            <label class="row" style="gap:6px; cursor:pointer;">
+              <input id="liveAmpCheck" type="checkbox" />
+              <span class="field-label">RF Amp (+14 dB)</span>
+            </label>
+            <span class="card-sub mono">LNA steps: 0 / 8 / 16 / 24 / 32 / 40 dB (0 uses 16 dB)</span>
+          </div>
+        </div>
+
+        <div id="liveDiagBanner" class="notice hidden" style="display:flex; flex-direction:column; gap:7px;">
+          <div class="row-between">
+            <strong id="liveDiagTitle">Hardware Status</strong>
+            <span id="liveDiagPath" class="card-sub mono"></span>
+          </div>
+          <div id="liveDiagDetail" style="color:var(--fg);"></div>
+          <div id="liveDiagHint" class="card-sub hidden"></div>
+          <div class="row" style="gap:6px;">
+            <button id="liveRetryBtn" type="button" class="btn btn-sm btn-primary">Retry Start</button>
+            <button id="liveProbeBtn" type="button" class="btn btn-sm">Probe Hardware</button>
+            <button id="liveCustomPathToggle" type="button" class="btn btn-sm">Binary Path</button>
+            <button id="liveBackToDemoBtn" type="button" class="btn btn-sm btn-ghost">Switch to Demo</button>
+          </div>
+          <div id="liveCustomPathRow" class="row hidden" style="gap:8px; padding-top:4px;">
+            <input id="liveCustomBinInput" type="text" placeholder="Optional path to hackrf_transfer / rtl_sdr executable or folder" class="input mono grow" />
+            <button id="liveCustomSaveBtn" type="button" class="btn btn-sm">Save &amp; Probe</button>
+            <button id="liveCustomClearBtn" type="button" class="btn btn-sm btn-ghost">Clear</button>
+          </div>
         </div>
 
         <div class="row-between">
@@ -567,6 +606,10 @@
 
     <!-- ==================== TAB 5: HARDWARE & FILES ==================== -->
     <section id="panel-hardware" class="panel hidden">
+      <div id="fileOfflineNotice" class="notice notice-warn hidden">
+        <strong>Standalone File Mode (file://):</strong> Browsers cannot access USB SDR hardware directly from a local HTML file. Launch <code>start.bat</code> (Windows), <code>./start.sh</code> (Linux), or <code>RF-Scope.exe</code> so the local desktop bridge can talk to your <strong>HackRF One</strong> or <strong>RTL-SDR</strong>.
+      </div>
+
       <div id="desktopBridgePanel" class="card hidden">
         <div class="card-head">
           <div>
@@ -592,13 +635,18 @@
             <span class="field-label">Duration (sec)</span>
             <input id="bridgeSec" type="number" step="0.2" min="0.2" max="5" value="0.6" class="input mono" />
           </label>
-          <div style="display:flex; align-items:end;">
-            <button id="bridgeCaptureBtn" type="button" class="btn btn-primary" style="width:100%;">Capture RTL-SDR Burst</button>
+          <div class="row" style="align-items:end; gap:6px;">
+            <button id="bridgeCaptureBtn" type="button" class="btn btn-primary grow">Capture RTL-SDR</button>
+            <button id="bridgeCaptureHackrfBtn" type="button" class="btn grow">Capture HackRF</button>
           </div>
+        </div>
+        <div id="bridgeProbeStatus" class="subbox card-sub mono" style="display:flex; flex-direction:column; gap:4px;">
+          <div>HackRF USB Probe: pending</div>
+          <div>RTL-SDR USB Probe: pending</div>
         </div>
         <div class="row-between card-sub">
           <span id="bridgeSerialList" class="mono">USB Serial Ports: checking...</span>
-          <button id="bridgeRefreshBtn" type="button" class="text-link">Refresh Hardware</button>
+          <button id="bridgeRefreshBtn" type="button" class="text-link">Refresh &amp; Probe Hardware</button>
         </div>
       </div>
 
@@ -644,13 +692,15 @@
               <tr><td>902.00-928.00</td><td style="font-family:sans-serif; color:var(--muted);">US / AU ISM Sub-GHz &amp; LoRa</td><td>8.2 cm</td></tr>
             </tbody>
           </table>
-          <pre class="code-pre" style="max-height:140px; font-size:11.5px;"># Live continuous RTL-SDR stream (launched automatically via rf_scope.py)
+          <pre class="code-pre" style="max-height:155px; font-size:11.5px;"># Live HackRF One probe &amp; continuous cs8 stream (launched by rf_scope.py)
+hackrf_info
+hackrf_transfer -f 433920000 -s 2000000 -a 0 -l 16 -g 20 -r -
+
+# Live RTL-SDR probe &amp; continuous cu8 stream
+rtl_test -t
 rtl_sdr -f 433920000 -s 250000 -
 
-# One-shot .cu8 capture for offline import
-rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
-
-# Note: Most ISM doorbells use 433.92 MHz (not 443 MHz).</pre>
+# Windows note: bind HackRF / RTL-SDR Interface 0 to WinUSB via Zadig.</pre>
           <p class="card-sub">Intended strictly for Sub-GHz RF education, spectrum analysis, and testing your own authorized low-power ISM hardware.</p>
         </div>
       </div>
@@ -1327,7 +1377,18 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
   // Live spectrum state
   let liveRunning = false, liveFrozen = false, liveAutoCapture = true;
   let liveSource = "demo", liveFreqMHz = 433.920, liveRate = 250000, liveGain = 0, liveFftSize = 2048;
+  let liveVgaGain = 20, liveAmpEnable = false;
   let liveSquelchDb = -72, liveTimer = null, liveLastSeq = -1;
+  let liveSessionId = 0, pollInFlight = false;
+  const SDR_PATHS_KEY = "rf_scope_sdr_paths";
+  let customSdrPaths = { rtl_sdr_bin: "", hackrf_bin: "" };
+  try {
+    const savedPaths = JSON.parse(localStorage.getItem(SDR_PATHS_KEY) || "{}");
+    if (savedPaths && typeof savedPaths === "object") {
+      customSdrPaths.rtl_sdr_bin = String(savedPaths.rtl_sdr_bin || "");
+      customSdrPaths.hackrf_bin = String(savedPaths.hackrf_bin || "");
+    }
+  } catch (_) {}
   let livePsdDb = new Float32Array(2048).fill(-98);
   let livePeakHold = null, showPeakHold = false;
   let liveWfRows = [];
@@ -1389,7 +1450,106 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
   // =========================================================================
   // 6. LIVE CONTINUOUS STREAMING SPECTRUM ENGINE (Demo + RTL-SDR + HackRF)
   // =========================================================================
+  function saveCustomSdrPaths() {
+    try { localStorage.setItem(SDR_PATHS_KEY, JSON.stringify(customSdrPaths)); } catch (_) {}
+  }
+
+  function customBinFor(source) {
+    return source === "hackrf" ? (customSdrPaths.hackrf_bin || "") : (source === "rtl_sdr" ? (customSdrPaths.rtl_sdr_bin || "") : "");
+  }
+
+  function fmtRateShort(hz) {
+    return hz >= 1e6 ? `${(hz / 1e6).toFixed(hz % 1e6 === 0 ? 1 : 2)} MS/s` : `${Math.round(hz / 1e3)} kS/s`;
+  }
+
+  function ensureRateOption(rateHz) {
+    const sel = document.getElementById("liveRateSelect");
+    const val = String(Math.round(rateHz));
+    if (![...sel.options].some(o => o.value === val)) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = fmtRateShort(rateHz);
+      sel.appendChild(opt);
+    }
+    sel.value = val;
+  }
+
+  function syncUiForSource(src) {
+    const gainLbl = document.getElementById("liveGainLabel");
+    const gainIn = document.getElementById("liveGainInput");
+    const hrBar = document.getElementById("liveHackrfBar");
+    const pathIn = document.getElementById("liveCustomBinInput");
+    if (src === "hackrf") {
+      gainLbl.textContent = "LNA Gain dB (0 = 16 dB)";
+      gainIn.max = "40";
+      if (Number(gainIn.value) > 40) gainIn.value = "40";
+      hrBar.classList.remove("hidden");
+      pathIn.placeholder = "Optional path to hackrf_transfer executable or folder";
+      pathIn.value = customSdrPaths.hackrf_bin || "";
+      if (liveRate < 2000000) {
+        liveRate = 2000000;
+        ensureRateOption(liveRate);
+      }
+    } else if (src === "rtl_sdr") {
+      gainLbl.textContent = "RF Gain dB (0 = Auto)";
+      gainIn.max = "49";
+      hrBar.classList.add("hidden");
+      pathIn.placeholder = "Optional path to rtl_sdr executable or folder";
+      pathIn.value = customSdrPaths.rtl_sdr_bin || "";
+      if (liveRate > 2400000) {
+        liveRate = 2000000;
+        ensureRateOption(liveRate);
+      }
+    } else {
+      gainLbl.textContent = "RF Gain (0 = Auto)";
+      gainIn.max = "49";
+      hrBar.classList.add("hidden");
+      if (liveRate > 2000000) {
+        liveRate = 250000;
+        ensureRateOption(liveRate);
+      }
+    }
+  }
+
+  function setDiagBanner(level, title, detail, hint = "", exePath = "") {
+    const el = document.getElementById("liveDiagBanner");
+    if (level === "hide") { el.classList.add("hidden"); return; }
+    el.className = `notice ${level === "ok" ? "notice-ok" : (level === "warn" ? "notice-warn" : "notice-err")}`;
+    el.style.display = "flex";
+    el.style.flexDirection = "column";
+    el.style.gap = "7px";
+    document.getElementById("liveDiagTitle").textContent = title;
+    document.getElementById("liveDiagPath").textContent = exePath ? exePath : "";
+    document.getElementById("liveDiagDetail").textContent = detail || "";
+    const hEl = document.getElementById("liveDiagHint");
+    if (hint) { hEl.textContent = `Fix: ${hint}`; hEl.classList.remove("hidden"); }
+    else { hEl.textContent = ""; hEl.classList.add("hidden"); }
+  }
+
+  function clearLiveBuffersForSwitch() {
+    liveRecI = []; liveRecQ = [];
+    liveWfRows = [];
+    livePeakHold = null;
+    livePsdDb = new Float32Array(liveFftSize).fill(-98);
+    liveLastSeq = -1;
+    markerABin = -1; markerBBin = -1;
+    demoQueueIQ = null; demoQueueMeta = null; demoQueuePos = 0;
+    document.getElementById("liveBufferInfo").textContent = "Buffer: 0 samples | 0.00 s";
+    document.getElementById("livePeakReadout").textContent = "Peak: -- dBm";
+    document.getElementById("liveBurstBadge").classList.add("hidden");
+    renderLiveSpectrum();
+    renderLiveWaterfall();
+  }
+
   function pushLiveSamples(I, Q, fs, fcMHz) {
+    if (fs && fs !== liveRate) {
+      liveRate = fs;
+      ensureRateOption(fs);
+    }
+    if (fcMHz && Math.abs(fcMHz - liveFreqMHz) > 0.0001) {
+      liveFreqMHz = fcMHz;
+    }
+
     // Append to rolling buffer (cap 100k samples for instant WAV/CU8 save)
     liveRecI.push(I); liveRecQ.push(Q);
     let totalLen = liveRecI.reduce((s, a) => s + a.length, 0);
@@ -1418,7 +1578,6 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
 
     if (livePsdDb.length !== N) livePsdDb = new Float32Array(frameDb);
     else {
-      // Smooth exponential average for crisp live spectrum
       for (let k = 0; k < N; k++) livePsdDb[k] = livePsdDb[k] * 0.45 + frameDb[k] * 0.55;
     }
     if (!livePeakHold || livePeakHold.length !== N) livePeakHold = new Float32Array(livePsdDb);
@@ -1441,6 +1600,15 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
     if (pk >= liveSquelchDb) {
       burstBadge.className = "badge badge-ok";
       burstBadge.textContent = `Burst ${pk.toFixed(0)} dBm`;
+      if (liveSource !== "demo" && liveAutoCapture && totalLen >= 4096 && Date.now() - lastAutoCapMs > 2500) {
+        lastAutoCapMs = Date.now();
+        const flat = getFlatLiveIQ();
+        const keep = Math.min(flat.I.length, 65536);
+        const start = flat.I.length - keep;
+        const sI = flat.I.slice(start), sQ = flat.Q.slice(start);
+        const srcTag = liveSource === "hackrf" ? "HackRF One" : "RTL-SDR";
+        recordCapture(sI, sQ, fs, fcMHz * 1e6, `${srcTag} ${fcMHz.toFixed(3)} MHz Burst`, `Live squelch capture (${pk.toFixed(1)} dBm)`, "live-sdr", {}, true);
+      }
     } else {
       burstBadge.classList.add("hidden");
     }
@@ -1467,24 +1635,136 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
         demoQueueIQ = null; demoQueueMeta = null; demoQueuePos = 0;
       }
     } else {
-      // Quiet Sub-GHz noise floor + occasional faint carrier drift
       for (let k = 0; k < N; k++) { I[k] = gaussianRandom() * 0.018; Q[k] = gaussianRandom() * 0.018; }
     }
     pushLiveSamples(I, Q, liveRate, liveFreqMHz);
   }
 
-  async function pollHardwareIQ() {
-    if (!liveRunning || liveFrozen) return;
+  async function probeLiveSource(source, autoStartIfReady = false) {
+    const label = source === "hackrf" ? "HackRF One" : "RTL-SDR";
+    const badge = document.getElementById("liveSourceBadge");
+    if (!location.protocol.startsWith("http")) {
+      badge.className = "badge badge-err";
+      badge.textContent = `${source === "hackrf" ? "HACKRF" : "RTL-SDR"} BRIDGE OFFLINE`;
+      setDiagBanner(
+        "err",
+        `${label} requires the local desktop bridge`,
+        "This page was opened directly as a local file (file://), which cannot access USB SDR hardware.",
+        "Launch start.bat (Windows), ./start.sh (Linux), or RF-Scope.exe so the local HTTP bridge runs."
+      );
+      document.getElementById("statusDot").className = "dot dot-warn";
+      document.getElementById("statusText").textContent = "Bridge Offline";
+      return null;
+    }
+
+    badge.className = "badge badge-warn";
+    badge.textContent = `${source === "hackrf" ? "HACKRF" : "RTL-SDR"} PROBING...`;
+    setDiagBanner("warn", `Probing ${label}...`, "Checking CLI binary and USB device access.");
+
+    try {
+      const r = await fetch("/api/probe-sdr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(customSdrPaths),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      renderProbeSummary(d);
+      const info = d.devices && d.devices[source];
+      if (!info) return d;
+
+      if (!info.cli_found || info.device_detected === false) {
+        badge.className = "badge badge-err";
+        badge.textContent = `${source === "hackrf" ? "HACKRF" : "RTL-SDR"} OFFLINE`;
+        setDiagBanner("err", `${label} unavailable`, info.detail || "Device or CLI tool not found.", info.hint || "", info.exe || "");
+        document.getElementById("statusDot").className = "dot dot-warn";
+        document.getElementById("statusText").textContent = "Hardware Offline";
+        return d;
+      }
+
+      if (info.device_detected === true) {
+        setDiagBanner("ok", `${label} ready`, info.detail || "Device detected.", "", info.exe || "");
+      } else {
+        setDiagBanner("warn", `${label} CLI found`, info.detail || "Pre-flight probe tool missing; click Start Stream to test.", "", info.exe || "");
+      }
+
+      if (autoStartIfReady) {
+        await startLiveStream();
+      }
+      return d;
+    } catch (err) {
+      badge.className = "badge badge-err";
+      badge.textContent = `${source === "hackrf" ? "HACKRF" : "RTL-SDR"} BRIDGE ERROR`;
+      setDiagBanner(
+        "err",
+        "Could not reach RF Scope backend",
+        String(err.message || err),
+        "Make sure rf_scope.py / RF-Scope.exe is still running in the background."
+      );
+      document.getElementById("statusDot").className = "dot dot-warn";
+      document.getElementById("statusText").textContent = "Bridge Offline";
+      return null;
+    }
+  }
+
+  async function handleSourceChange(newSource) {
+    const prevSource = liveSource;
+    const prevRunning = liveRunning;
+    liveSessionId++;
+    pollInFlight = false;
+
+    if (prevRunning || prevSource !== "demo") {
+      stopLiveStream(prevSource !== "demo");
+    }
+    liveSource = newSource;
+    syncUiForSource(liveSource);
+
+    if (prevSource !== newSource) {
+      clearLiveBuffersForSwitch();
+    }
+
+    if (liveSource === "demo") {
+      setDiagBanner("hide");
+      const badge = document.getElementById("liveSourceBadge");
+      badge.className = "badge badge-warn";
+      badge.textContent = "DEMO STREAM (No SDR)";
+      if (prevRunning) startLiveStream();
+      return;
+    }
+
+    // Keep dropdown strictly on selected hardware source; never revert to demo.
+    document.getElementById("liveSourceSelect").value = liveSource;
+    await probeLiveSource(liveSource, true);
+  }
+
+  async function pollHardwareIQ(sid) {
+    if (!liveRunning || liveFrozen || pollInFlight || sid !== liveSessionId) return;
+    pollInFlight = true;
     try {
       const r = await fetch("/api/live-iq", { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok || sid !== liveSessionId) return;
       const d = await r.json();
-      if (!d.running && d.error) {
-        stopLiveStream();
-        toast(`SDR stopped: ${d.error}`);
+      if (sid !== liveSessionId) return;
+      if (!d.running) {
+        const errMsg = d.error || `${liveSource === "hackrf" ? "HackRF One" : "RTL-SDR"} stream stopped unexpectedly.`;
+        stopLiveStream(false);
+        const badge = document.getElementById("liveSourceBadge");
+        badge.className = "badge badge-err";
+        badge.textContent = `${liveSource === "hackrf" ? "HACKRF" : "RTL-SDR"} STOPPED`;
+        document.getElementById("statusDot").className = "dot dot-warn";
+        document.getElementById("statusText").textContent = "Hardware Offline";
+        setDiagBanner(
+          "err",
+          `${liveSource === "hackrf" ? "HackRF One" : "RTL-SDR"} stream stopped`,
+          errMsg,
+          d.hint || "",
+          d.exe || ""
+        );
+        toast(`SDR stopped: ${errMsg}`);
         return;
       }
       if (d.iq_b64 && d.seq !== liveLastSeq) {
+        const isFirstFrame = liveLastSeq < 0;
         liveLastSeq = d.seq;
         const binStr = atob(d.iq_b64);
         const bytes = new Uint8Array(binStr.length);
@@ -1500,42 +1780,132 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
         } else {
           for (let i = 0; i < n; i++) { I[i] = (bytes[i * 2] - 127.5) / 127.5; Q[i] = (bytes[i * 2 + 1] - 127.5) / 127.5; }
         }
+        const badge = document.getElementById("liveSourceBadge");
+        badge.className = "badge badge-ok";
+        badge.textContent = `LIVE ${d.source === "hackrf" ? "HACKRF" : "RTL-SDR"} (${Number(d.freq_mhz).toFixed(3)} MHz · ${fmtRateShort(d.sample_rate)})`;
+        if (isFirstFrame || d.seq % 5 === 0) {
+          const kb = d.bytes_total ? ` | ${(d.bytes_total / 1024).toFixed(0)} KB read` : "";
+          setDiagBanner(
+            "ok",
+            `${d.source === "hackrf" ? "HackRF One" : "RTL-SDR"} streaming active`,
+            `Receiving live ${d.format.toUpperCase()} IQ at ${Number(d.freq_mhz).toFixed(3)} MHz (${fmtRateShort(d.sample_rate)})${kb}.`,
+            "",
+            d.exe || ""
+          );
+        }
         pushLiveSamples(I, Q, d.sample_rate, d.freq_mhz);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      pollInFlight = false;
+    }
   }
 
   async function startLiveStream() {
+    const sid = ++liveSessionId;
+    pollInFlight = false;
+    const prevSource = liveSource;
     liveSource = document.getElementById("liveSourceSelect").value;
+    syncUiForSource(liveSource);
     liveFreqMHz = Math.max(300, Math.min(928, Number(document.getElementById("liveFreqInput").value) || 433.92));
-    liveRate = Number(document.getElementById("liveRateSelect").value) || 250000;
+    document.getElementById("liveFreqInput").value = liveFreqMHz.toFixed(3);
+    liveRate = Number(document.getElementById("liveRateSelect").value) || (liveSource === "hackrf" ? 2000000 : 250000);
     liveGain = Number(document.getElementById("liveGainInput").value) || 0;
+    liveVgaGain = Number(document.getElementById("liveVgaInput").value) || 20;
+    liveAmpEnable = Boolean(document.getElementById("liveAmpCheck").checked);
     liveFftSize = Number(document.getElementById("liveFftSelect").value) || 2048;
 
-    stopLiveStream(false);
+    stopLiveStream(prevSource !== "demo" && liveSource !== prevSource);
     const badge = document.getElementById("liveSourceBadge");
+
     if (liveSource === "demo") {
-      badge.className = "badge badge-warn"; badge.textContent = "DEMO STREAM (No SDR)";
+      setDiagBanner("hide");
+      badge.className = "badge badge-warn";
+      badge.textContent = "DEMO STREAM (No SDR)";
       liveRunning = true;
       liveTimer = setInterval(stepDemoStream, 85);
     } else {
+      const label = liveSource === "hackrf" ? "HackRF One" : "RTL-SDR";
+      const tag = liveSource === "hackrf" ? "HACKRF" : "RTL-SDR";
+      if (!location.protocol.startsWith("http")) {
+        badge.className = "badge badge-err";
+        badge.textContent = `${tag} BRIDGE OFFLINE`;
+        setDiagBanner(
+          "err",
+          `${label} requires the local desktop bridge`,
+          "This page was opened directly as a local file (file://), which cannot access USB SDR hardware.",
+          "Launch start.bat (Windows), ./start.sh (Linux), or RF-Scope.exe so the local HTTP bridge runs."
+        );
+        document.getElementById("statusDot").className = "dot dot-warn";
+        document.getElementById("statusText").textContent = "Bridge Offline";
+        return;
+      }
+
+      badge.className = "badge badge-warn";
+      badge.textContent = `STARTING ${tag}...`;
+      setDiagBanner("warn", `Starting ${label}...`, `Opening ${liveFreqMHz.toFixed(3)} MHz at ${fmtRateShort(liveRate)}.`);
       try {
+        const payload = {
+          source: liveSource,
+          freq_mhz: liveFreqMHz,
+          sample_rate: liveRate,
+          gain: liveGain,
+          custom_bin: customBinFor(liveSource),
+        };
+        if (liveSource === "hackrf") {
+          payload.vga_gain = liveVgaGain;
+          payload.amp_enable = liveAmpEnable;
+        }
         const r = await fetch("/api/live-start", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source: liveSource, freq_mhz: liveFreqMHz, sample_rate: liveRate, gain: liveGain })
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
         });
-        const data = await r.json();
+        const data = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+        if (sid !== liveSessionId) return;
         if (!r.ok || !data.ok) {
-          toast(`Cannot start ${liveSource}: ${data.error || "Hardware unavailable"}`);
-          document.getElementById("liveSourceSelect").value = "demo";
+          badge.className = "badge badge-err";
+          badge.textContent = `${tag} OFFLINE`;
+          document.getElementById("statusDot").className = "dot dot-warn";
+          document.getElementById("statusText").textContent = "Hardware Offline";
+          setDiagBanner(
+            "err",
+            `Cannot start ${label}`,
+            data.error || "Hardware unavailable.",
+            data.hint || "",
+            data.exe || ""
+          );
+          toast(`Cannot start ${label}: ${data.error || "Hardware unavailable"}`);
           return;
         }
+        liveLastSeq = -1;
+        if (data.sample_rate) { liveRate = data.sample_rate; ensureRateOption(data.sample_rate); }
+        if (data.freq_mhz) { liveFreqMHz = data.freq_mhz; document.getElementById("liveFreqInput").value = liveFreqMHz.toFixed(3); }
         badge.className = "badge badge-ok";
-        badge.textContent = `LIVE ${liveSource.toUpperCase()} (${liveFreqMHz.toFixed(3)} MHz)`;
+        badge.textContent = `LIVE ${tag} (waiting for IQ...)`;
+        setDiagBanner(
+          "ok",
+          `${label} streaming active`,
+          `Tuned to ${liveFreqMHz.toFixed(3)} MHz at ${fmtRateShort(liveRate)}. Waiting for incoming USB IQ frames.`,
+          "",
+          data.exe || ""
+        );
         liveRunning = true;
-        liveTimer = setInterval(pollHardwareIQ, 90);
+        liveTimer = setInterval(() => pollHardwareIQ(sid), 90);
+        pollHardwareIQ(sid);
       } catch (err) {
-        toast("Desktop bridge offline — run rf_scope.py for live RTL-SDR/HackRF streaming.");
+        if (sid !== liveSessionId) return;
+        badge.className = "badge badge-err";
+        badge.textContent = `${tag} BRIDGE OFFLINE`;
+        document.getElementById("statusDot").className = "dot dot-warn";
+        document.getElementById("statusText").textContent = "Bridge Offline";
+        setDiagBanner(
+          "err",
+          "Desktop bridge unreachable",
+          String(err.message || err),
+          "Run start.bat (Windows), ./start.sh (Linux), or RF-Scope.exe for live RTL-SDR / HackRF streaming."
+        );
+        toast("Desktop bridge offline — run rf_scope.py for live streaming.");
         return;
       }
     }
@@ -1543,12 +1913,13 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
     document.getElementById("liveStartStopBtn").className = "btn btn-danger";
     document.getElementById("livePlayIcon").innerHTML = `<rect x="6" y="6" width="12" height="12" rx="1"/>`;
     document.getElementById("statusDot").className = "dot dot-live";
-    document.getElementById("statusText").textContent = liveSource === "demo" ? "Demo Live" : "SDR Live";
+    document.getElementById("statusText").textContent = liveSource === "demo" ? "Demo Live" : (liveSource === "hackrf" ? "HackRF Live" : "RTL-SDR Live");
   }
 
   function stopLiveStream(notifyServer = true) {
     if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
     liveRunning = false;
+    pollInFlight = false;
     if (notifyServer && liveSource !== "demo" && location.protocol.startsWith("http")) {
       fetch("/api/live-stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
     }
@@ -1835,7 +2206,7 @@ rtl_sdr -f 433920000 -s 250000 -n 500000 doorbell_433.920MHz_250kSps.cu8
     document.getElementById("modFamilyBadge").textContent = a.modFamily;
     document.getElementById("modTypeHeading").textContent = a.modType;
     document.getElementById("confidenceBadge").textContent = `${a.confidence}% conf`;
-    document.getElementById("sourceBadge").textContent = e.source === "file" ? "File Import" : (e.source === "live-demo" ? "Auto-Captured" : "Simulated");
+    document.getElementById("sourceBadge").textContent = e.source === "file" ? "File Import" : (e.source === "live-sdr" ? "Live SDR" : (e.source === "live-demo" ? "Auto-Captured" : "Simulated"));
     document.getElementById("captureLabelText").textContent = e.label;
     document.getElementById("captureTimeText").textContent = new Date(e.timestamp).toLocaleString();
     const dup = document.getElementById("duplicateBadge");
@@ -2382,17 +2753,43 @@ void loop() {
     } catch (err) { toast(`Import failed: ${err.message}`); }
   }
 
+  function renderProbeSummary(d) {
+    if (!d) return;
+    const setB = (id, lbl, ok) => { const el = document.getElementById(id); if (el) { el.textContent = `${lbl}: ${ok ? "OK" : "missing"}`; el.className = `badge ${ok ? "badge-ok" : "badge-warn"}`; } };
+    if (d.tools) {
+      setB("desktopRtlBadge", "rtl_sdr", d.tools.rtl_sdr);
+      setB("desktopHackrfBadge", "hackrf", d.tools.hackrf_transfer);
+      setB("desktopArduinoBadge", "arduino-cli", d.tools.arduino_cli);
+    }
+    const ps = document.getElementById("bridgeProbeStatus");
+    if (ps && d.devices) {
+      const fmtLine = (name, info) => {
+        if (!info) return `${name}: unknown`;
+        const st = info.device_detected === true ? "DETECTED" : (info.device_detected === null ? "CLI FOUND" : "OFFLINE");
+        return `${name}: [${st}] ${info.detail || ""}${info.exe ? ` (${info.exe})` : ""}`;
+      };
+      ps.innerHTML = `<div>${esc(fmtLine("HackRF One", d.devices.hackrf))}</div><div>${esc(fmtLine("RTL-SDR", d.devices.rtl_sdr))}</div>`;
+    }
+  }
+
   async function probeDesktopBridge() {
-    if (!location.protocol.startsWith("http")) return;
+    if (!location.protocol.startsWith("http")) {
+      document.getElementById("fileOfflineNotice").classList.remove("hidden");
+      return;
+    }
+    document.getElementById("fileOfflineNotice").classList.add("hidden");
     try {
       const r = await fetch("/api/health", { cache: "no-store" }); if (!r.ok) return;
       const d = await r.json(); if (!d.ok) return;
       document.getElementById("desktopBridgePanel").classList.remove("hidden");
       document.getElementById("desktopBridgeMeta").textContent = `${d.platform} | Python ${d.python} | Captures: ${d.captures_dir}`;
-      const setB = (id, lbl, ok) => { const el = document.getElementById(id); el.textContent = `${lbl}: ${ok ? "OK" : "missing"}`; el.className = `badge ${ok ? "badge-ok" : "badge-warn"}`; };
-      setB("desktopRtlBadge", "rtl_sdr", d.tools.rtl_sdr);
-      setB("desktopHackrfBadge", "hackrf", d.tools.hackrf_transfer);
-      setB("desktopArduinoBadge", "arduino-cli", d.tools.arduino_cli);
+      renderProbeSummary(d);
+      const pr = await fetch("/api/probe-sdr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(customSdrPaths),
+      });
+      if (pr.ok) renderProbeSummary(await pr.json());
       const sr = await fetch("/api/serial-ports", { cache: "no-store" });
       if (sr.ok) { const sd = await sr.json(); document.getElementById("bridgeSerialList").textContent = sd.ports.length ? `USB Serial: ${sd.ports.join(", ")}` : (sd.note || "USB Serial: none detected"); }
     } catch (_) {}
@@ -2419,7 +2816,7 @@ void loop() {
   let toastTimer = null;
   function toast(msg) {
     const el = document.getElementById("toast"); el.textContent = msg; el.classList.remove("hidden");
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), 3400);
   }
 
   // =========================================================================
@@ -2437,12 +2834,40 @@ void loop() {
     document.querySelectorAll("[data-export]").forEach(b => b.addEventListener("click", () => handleExport(b.dataset.export)));
 
     // Live Spectrum controls
+    document.getElementById("liveSourceSelect").addEventListener("change", e => { handleSourceChange(e.target.value); });
     document.getElementById("liveStartStopBtn").addEventListener("click", () => liveRunning ? stopLiveStream() : startLiveStream());
+    document.getElementById("liveRetryBtn").addEventListener("click", () => startLiveStream());
+    document.getElementById("liveProbeBtn").addEventListener("click", () => probeLiveSource(document.getElementById("liveSourceSelect").value, false));
+    document.getElementById("liveCustomPathToggle").addEventListener("click", () => { document.getElementById("liveCustomPathRow").classList.toggle("hidden"); });
+    document.getElementById("liveCustomSaveBtn").addEventListener("click", () => {
+      const src = document.getElementById("liveSourceSelect").value;
+      const val = document.getElementById("liveCustomBinInput").value.trim();
+      if (src === "hackrf") customSdrPaths.hackrf_bin = val;
+      else if (src === "rtl_sdr") customSdrPaths.rtl_sdr_bin = val;
+      saveCustomSdrPaths();
+      probeLiveSource(src, false);
+    });
+    document.getElementById("liveCustomClearBtn").addEventListener("click", () => {
+      const src = document.getElementById("liveSourceSelect").value;
+      document.getElementById("liveCustomBinInput").value = "";
+      if (src === "hackrf") customSdrPaths.hackrf_bin = "";
+      else if (src === "rtl_sdr") customSdrPaths.rtl_sdr_bin = "";
+      saveCustomSdrPaths();
+      probeLiveSource(src, false);
+    });
+    document.getElementById("liveBackToDemoBtn").addEventListener("click", () => {
+      document.getElementById("liveSourceSelect").value = "demo";
+      handleSourceChange("demo");
+    });
+
     document.getElementById("liveFreezeBtn").addEventListener("click", e => { liveFrozen = !liveFrozen; e.target.textContent = liveFrozen ? "Resume" : "Freeze"; e.target.classList.toggle("is-active", liveFrozen); });
     document.getElementById("liveAutoCapBtn").addEventListener("click", e => { liveAutoCapture = !liveAutoCapture; e.target.textContent = `Auto-Capture: ${liveAutoCapture ? "On" : "Off"}`; e.target.classList.toggle("is-active", liveAutoCapture); });
     document.getElementById("liveSquelchSlider").addEventListener("input", e => { liveSquelchDb = Number(e.target.value); document.getElementById("liveSquelchVal").textContent = `${liveSquelchDb} dBm`; renderLiveSpectrum(); });
     document.getElementById("liveFreqInput").addEventListener("change", e => { liveFreqMHz = Math.max(300, Math.min(928, Number(e.target.value) || 433.92)); e.target.value = liveFreqMHz.toFixed(3); if (liveRunning && liveSource !== "demo") startLiveStream(); else renderLiveSpectrum(); });
     document.getElementById("liveRateSelect").addEventListener("change", e => { liveRate = Number(e.target.value) || 250000; if (liveRunning && liveSource !== "demo") startLiveStream(); else { renderLiveSpectrum(); renderLiveWaterfall(); } });
+    document.getElementById("liveGainInput").addEventListener("change", e => { liveGain = Math.max(0, Number(e.target.value) || 0); if (liveRunning && liveSource !== "demo") startLiveStream(); });
+    document.getElementById("liveVgaInput").addEventListener("change", e => { liveVgaGain = Math.max(0, Math.min(62, Math.round((Number(e.target.value) || 0) / 2) * 2)); e.target.value = String(liveVgaGain); if (liveRunning && liveSource === "hackrf") startLiveStream(); });
+    document.getElementById("liveAmpCheck").addEventListener("change", e => { liveAmpEnable = Boolean(e.target.checked); if (liveRunning && liveSource === "hackrf") startLiveStream(); });
     document.getElementById("liveFftSelect").addEventListener("change", e => { liveFftSize = Number(e.target.value) || 2048; markerABin = -1; markerBBin = -1; livePeakHold = null; if (lastRawIQ && currentEntry) { currentEntry.analysis = analyzeIQ(lastRawIQ.I, lastRawIQ.Q, lastRawIQ.fs, lastRawIQ.fcHz, { fftSize: liveFftSize }); renderDecoderDetails(); } renderLiveSpectrum(); });
     document.querySelectorAll("[data-tune]").forEach(b => b.addEventListener("click", () => { liveFreqMHz = Number(b.dataset.tune); document.getElementById("liveFreqInput").value = liveFreqMHz.toFixed(3); if (liveRunning && liveSource !== "demo") startLiveStream(); else { renderLiveSpectrum(); renderLiveWaterfall(); } }));
 
@@ -2545,16 +2970,36 @@ void loop() {
     document.getElementById("bridgeCaptureBtn").addEventListener("click", async () => {
       const f = Number(document.getElementById("bridgeFreq").value) || 433.92, rt = Number(document.getElementById("bridgeRate").value) || 250000, sec = Number(document.getElementById("bridgeSec").value) || 0.6;
       try {
-        const r = await fetch("/api/capture-rtlsdr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ freq_mhz: f, sample_rate: rt, duration_sec: sec }) });
-        if (!r.ok) { const e = await r.json().catch(() => ({ error: r.statusText })); toast(`RTL-SDR: ${e.error}`); return; }
+        const r = await fetch("/api/capture-rtlsdr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ freq_mhz: f, sample_rate: rt, duration_sec: sec, custom_bin: customSdrPaths.rtl_sdr_bin || "" }) });
+        if (!r.ok) { const e = await r.json().catch(() => ({ error: r.statusText })); toast(`RTL-SDR: ${e.error}${e.hint ? " — " + e.hint : ""}`); return; }
         const u = new Uint8Array(await r.arrayBuffer()), c = Math.min(90000, u.length >> 1), I = new Float32Array(c), Q = new Float32Array(c);
         for (let i = 0; i < c; i++) { I[i] = (u[i * 2] - 127.5) / 127.5; Q[i] = (u[i * 2 + 1] - 127.5) / 127.5; }
-        recordCapture(I, Q, rt, f * 1e6, r.headers.get("X-Capture-Filename") || `rtlsdr_${f.toFixed(3)}MHz.cu8`, "Live RTL-SDR burst capture", "file");
+        recordCapture(I, Q, rt, f * 1e6, r.headers.get("X-Capture-Filename") || `rtlsdr_${f.toFixed(3)}MHz.cu8`, "Live RTL-SDR burst capture", "live-sdr");
         switchTab("decoder");
       } catch (err) { toast(`Bridge error: ${err.message}`); }
     });
-    document.getElementById("downloadBridgeBtn").addEventListener("click", () => {
-      downloadFile("sdr_bridge.py", "#!/usr/bin/env python3\nimport argparse, subprocess, time\np = argparse.ArgumentParser()\np.add_argument('--freq', type=float, default=433.92)\np.add_argument('--rate', type=int, default=250000)\np.add_argument('--sec', type=float, default=1.0)\na = p.parse_args()\nout = f'subghz_{a.freq:.3f}MHz_{int(a.rate/1000)}kSps_{int(time.time())}.cu8'\nsubprocess.run(['rtl_sdr','-f',str(int(a.freq*1e6)),'-s',str(a.rate),'-n',str(int(a.rate*a.sec)),out], check=True)\nprint('Saved:', out)\n", "text/x-python", true);
+    document.getElementById("bridgeCaptureHackrfBtn").addEventListener("click", async () => {
+      const f = Number(document.getElementById("bridgeFreq").value) || 433.92;
+      const rt = Math.max(2000000, Number(document.getElementById("bridgeRate").value) || 2000000);
+      const sec = Math.min(1.0, Number(document.getElementById("bridgeSec").value) || 0.3);
+      try {
+        const r = await fetch("/api/capture-hackrf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ freq_mhz: f, sample_rate: rt, duration_sec: sec, gain: liveGain, vga_gain: liveVgaGain, amp_enable: liveAmpEnable, custom_bin: customSdrPaths.hackrf_bin || "" }) });
+        if (!r.ok) { const e = await r.json().catch(() => ({ error: r.statusText })); toast(`HackRF: ${e.error}${e.hint ? " — " + e.hint : ""}`); return; }
+        const actualRate = Number(r.headers.get("X-Capture-Rate")) || rt;
+        const s = new Int8Array(await r.arrayBuffer()), c = Math.min(90000, s.length >> 1), I = new Float32Array(c), Q = new Float32Array(c);
+        for (let i = 0; i < c; i++) { I[i] = s[i * 2] / 128; Q[i] = s[i * 2 + 1] / 128; }
+        recordCapture(I, Q, actualRate, f * 1e6, r.headers.get("X-Capture-Filename") || `hackrf_${f.toFixed(3)}MHz.cs8`, "Live HackRF One burst capture", "live-sdr");
+        switchTab("decoder");
+      } catch (err) { toast(`Bridge error: ${err.message}`); }
+    });
+    document.getElementById("downloadBridgeBtn").addEventListener("click", async () => {
+      if (location.protocol.startsWith("http")) {
+        try {
+          const r = await fetch("/sdr_bridge.py", { cache: "no-store" });
+          if (r.ok) { downloadFile("sdr_bridge.py", await r.text(), "text/x-python", true); return; }
+        } catch (_) {}
+      }
+      downloadFile("sdr_bridge.py", "#!/usr/bin/env python3\nimport argparse, subprocess, time\np = argparse.ArgumentParser()\np.add_argument('--source', choices=['rtl_sdr','hackrf'], default='rtl_sdr')\np.add_argument('--freq', type=float, default=433.92)\np.add_argument('--rate', type=int, default=250000)\np.add_argument('--sec', type=float, default=1.0)\na = p.parse_args()\nif a.source == 'hackrf':\n  rt = max(2000000, a.rate)\n  out = f'hackrf_{a.freq:.3f}MHz_{int(rt/1e6)}MSps_{int(time.time())}.cs8'\n  subprocess.run(['hackrf_transfer','-f',str(int(a.freq*1e6)),'-s',str(rt),'-a','0','-l','16','-g','20','-n',str(int(rt*a.sec)),'-r',out], check=True)\nelse:\n  out = f'rtlsdr_{a.freq:.3f}MHz_{int(a.rate/1000)}kSps_{int(time.time())}.cu8'\n  subprocess.run(['rtl_sdr','-f',str(int(a.freq*1e6)),'-s',str(a.rate),'-n',str(int(a.rate*a.sec)),out], check=True)\nprint('Saved:', out)\n", "text/x-python", true);
     });
     window.addEventListener("resize", () => { clearTimeout(window.__rz); window.__rz = setTimeout(() => { renderLiveSpectrum(); renderLiveWaterfall(); renderDecoderPlots(); }, 80); });
   }

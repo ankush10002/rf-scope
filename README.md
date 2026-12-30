@@ -77,9 +77,13 @@ When no SDR is plugged in, **Demo Stream** mode simulates Sub-GHz noise and lets
 ### Standalone Executables (GitHub Actions CI)
 Download prebuilt **`RF-Scope-Windows-x86_64.zip`** (`RF-Scope.exe`) or **`RF-Scope-Linux-x86_64.tar.gz`** (`RF-Scope`) from the [Actions tab](https://github.com/ankush10002/rf-scope/actions).
 
-### Optional Hardware Tools
+### Optional Hardware Tools & Troubleshooting
 - **Linux:** `sudo apt install rtl-sdr hackrf`
-- **Windows:** install Osmocom `librtlsdr` / `hackrf` binaries and add them to `PATH`.
+  - If `RTL-SDR` reports busy / `usb_claim_interface`: `sudo rmmod dvb_usb_rtl28xxu rtl2832`
+  - If `HackRF` or `RTL-SDR` reports permission denied: install udev rules and add your user to `plugdev`.
+- **Windows:** install Osmocom `librtlsdr` / `hackrf` (via Radioconda, PothosSDR, or official releases). RF Scope scans `PATH` and common install folders (`C:\Program Files\PothosSDR\bin`, `C:\Program Files\HackRF`, `radioconda\Library\bin`, `C:\hackrf`, `C:\rtl-sdr`, `C:\msys64\mingw64\bin`), or you can set a custom executable path directly in the **Live Spectrum** diagnostic banner (`Binary Path`).
+  - Bind **HackRF One** (`Interface 0`) or **RTL-SDR** (`Bulk-In, Interface 0`) to **WinUSB** using **Zadig**, and close SDR# / SDR++ / HDSDR / URH before streaming.
+  - Check hardware from CLI anytime: `python3 sdr_bridge.py probe`
 - **Arduino Library:** install `SmartRC-CC1101-Driver-Lib` (by LSatan) in Arduino IDE or via `arduino-cli`.
 
 ---
