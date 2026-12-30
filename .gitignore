@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+captures/*.cu8
+captures/*.cs8
+captures/*.cf32
+captures/*.wav
+captures/*.json
+captures/*.csv
+captures/*.txt
+.DS_Store
+Thumbs.db

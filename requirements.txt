@@ -1,0 +1,2 @@
+# RF Scope requires NO third-party runtime dependencies!
+# Python 3.9+ standard library is enough for both Windows and Linux.
