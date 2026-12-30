@@ -1,8 +1,32 @@
 # RF Scope — Cross-Platform RF Signal Analyzer & CC1101 Code Generator
 
+[![Build & Test (Windows + Linux)](https://github.com/ankush10002/rf-scope/actions/workflows/build.yml/badge.svg)](https://github.com/ankush10002/rf-scope/actions/workflows/build.yml)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
+![Offline](https://img.shields.io/badge/dependencies-zero%20%7C%20100%25%20offline-brightgreen)
+![License](https://img.shields.io/badge/license-MIT-informational)
+
 **RF Scope** is a 100% offline, cross-platform (**Windows** & **Linux**) radio frequency signal analyzer, modulation classifier, protocol decoder, and reusable **CC1101 (ESP32 / Arduino Nano)** code generator.
 
 Zero external CDN dependencies and zero required third-party Python packages — runs out of the box on Windows 10/11 and Linux.
+
+---
+
+## Screenshots
+
+### Analyzer — 433.92 MHz Wireless Doorbell (`AM · OOK / ASK`, EV1527 Decode)
+![RF Scope Analyzer — Wireless Doorbell 433 MHz EV1527](docs/screenshots/01-analyzer-doorbell-dark.png)
+
+### Deep Frequency Zoom (`4096 pt` FFT), Synced Waterfall & `M1/M2` Delta Markers (`2-FSK`)
+![RF Scope Spectrum Zoom & M1/M2 Markers](docs/screenshots/02-spectrum-zoom-markers.png)
+
+### CC1101 Auto-Code Generator & One-Time Wiring (`ESP32` ↔ `315 MHz`)
+![CC1101 ESP32 Wiring Diagram & Reusable Sketch](docs/screenshots/03-cc1101-esp32-wiring.png)
+
+### CC1101 Auto-Code Generator & One-Time Wiring (`Arduino Nano` with `3.3V` Shifters)
+![CC1101 Arduino Nano Wiring Diagram & Bench TX Mode](docs/screenshots/04-cc1101-nano-wiring.png)
+
+### Signal History Log & Light Theme
+![RF Scope History Tab in Light Theme](docs/screenshots/05-history-light-theme.png)
 
 ---
 
