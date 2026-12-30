@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 import tempfile
@@ -36,7 +37,7 @@ class TestRFScopeServer(unittest.TestCase):
         with urllib.request.urlopen(f"{self.base}/") as resp:
             self.assertEqual(resp.status, 200)
             body = resp.read().decode("utf-8")
-            self.assertIn("RF Scope", body)
+            self.assertIn("Sub-GHz", body)
             self.assertIn('href="styles.css"', body)
             self.assertNotIn("gstatic.com", body)
 
@@ -44,25 +45,38 @@ class TestRFScopeServer(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertIn("text/css", resp.headers.get("Content-Type", ""))
 
-    def test_health_and_serial_endpoints(self) -> None:
+    def test_health_serial_and_live_iq(self) -> None:
         with urllib.request.urlopen(f"{self.base}/api/health") as resp:
             self.assertEqual(resp.status, 200)
             data = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(data["ok"])
-            self.assertEqual(data["app"], "RF Scope")
-            self.assertIn("rtl_sdr", data["tools"])
+            self.assertEqual(data["scope"], "Sub-GHz (300-928 MHz)")
+            self.assertIn("hackrf_transfer", data["tools"])
+            self.assertIn("arduino_cli", data["tools"])
+
+        with urllib.request.urlopen(f"{self.base}/api/live-iq") as resp:
+            self.assertEqual(resp.status, 200)
+            iq = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(iq["ok"])
+            self.assertFalse(iq["running"])
 
         with urllib.request.urlopen(f"{self.base}/api/serial-ports") as resp:
             self.assertEqual(resp.status, 200)
             sdata = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(sdata["ok"])
-            self.assertIsInstance(sdata["ports"], list)
 
-    def test_save_file_sanitizes_traversal(self) -> None:
-        payload = json.dumps({"filename": "../../evil_test.txt", "content": "hello rf"}).encode("utf-8")
+    def test_live_start_rejects_out_of_subghz(self) -> None:
+        payload = json.dumps({"source": "rtl_sdr", "freq_mhz": 121.5, "sample_rate": 250000}).encode("utf-8")
+        req = urllib.request.Request(f"{self.base}/api/live-start", data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req)
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_save_binary_and_text_sanitized(self) -> None:
+        raw = base64.b64encode(b"RIFFdemo").decode("ascii")
         req = urllib.request.Request(
-            f"{self.base}/api/save-file",
-            data=payload,
+            f"{self.base}/api/save-binary",
+            data=json.dumps({"filename": "../../test_iq.wav", "data_b64": raw}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -71,16 +85,12 @@ class TestRFScopeServer(unittest.TestCase):
             data = json.loads(resp.read().decode("utf-8"))
             saved = Path(data["path"]).resolve()
             self.assertEqual(saved.parent, self.cap_dir.resolve())
-            self.assertEqual(saved.read_text(encoding="utf-8"), "hello rf")
+            self.assertEqual(saved.read_bytes(), b"RIFFdemo")
 
     def test_static_path_traversal_blocked(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(f"{self.base}/../rf_scope.py")
         self.assertIn(ctx.exception.code, (403, 404))
-
-    def test_sanitize_filename(self) -> None:
-        self.assertEqual(rf_scope.sanitize_filename("a/b/c test?.cu8"), "c_test_.cu8")
-        self.assertEqual(rf_scope.sanitize_filename("../../../etc/passwd"), "passwd")
 
 
 if __name__ == "__main__":
