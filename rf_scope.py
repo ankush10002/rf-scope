@@ -90,8 +90,8 @@ def _is_usable_executable(path: Path) -> bool:
 
 
 def _candidate_tool_names(name: str) -> list[str]:
-    if platform.system() == "Windows" and not name.lower().endswith(".exe"):
-        return [f"{name}.exe", name]
+    if platform.system() == "Windows" and not name.lower().endswith((".exe", ".cmd", ".bat")):
+        return [f"{name}.exe", f"{name}.cmd", f"{name}.bat", name]
     return [name]
 
 
