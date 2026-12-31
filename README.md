@@ -48,19 +48,29 @@ When no SDR is plugged in, **Demo Stream** mode simulates Sub-GHz noise and lets
 ## Key Features
 
 - **Live Sub-GHz Spectrum Analyzer (`Live Spectrum` tab):**
-  - Continuous streaming spectrum + waterfall (`Demo Stream`, `RTL-SDR`, `HackRF One`).
-  - Tuner controls: `300-928 MHz`, quick chips (`315`, `433.92`, `446.01`, `865.06`, `868.35`, `915 MHz`), sample rate (`250k / 500k / 1M / 2M`), RF gain, **Squelch threshold line**, Freeze, Peak Hold, **Auto-Capture**.
+  - Continuous streaming spectrum + waterfall (`Demo Stream`, `RTL-SDR`, `HackRF One`) with **Power Min / Max** dynamic-range sliders.
+  - Tuner controls: `300-928 MHz`, quick chips (`315`, `433.92`, `446.01`, `865.06`, `868.35`, `915 MHz`), sample rate (`250k / 500k / 1M / 2M / 4M / 8M / 10M / 20M`), RF/LNA/VGA/AMP gain controls, **Squelch threshold line**, Freeze, Peak Hold, **Auto-Capture**.
+  - **Live Protocol Sniffer:** rolling table logging every decoded burst above squelch with one-click open in Decoder.
   - Deep **Frequency Zoom (`1x-32x`)**, mouse-wheel zoom, drag-to-pan, **`1024 / 2048 / 4096 pt` FFT**, and **`M1/M2` delta cursors** (`df`, `dP`).
   - Direct **Save `.wav`** (Stereo I/Q) and **Save `.cu8`** (RTL-SDR raw IQ) recording from the live buffer.
-- **Signal Decoder (`Decoder` tab):**
-  - Real client-side DSP: Welch PSD, **99% OBW**, `-3 dB / -10 dB / -20 dB` bandwidths, SNR, carrier offset, modulation classification (`OOK/ASK`, `2-FSK`, `GFSK`, `FM-NFM`, `LoRa CSS`), pulse-width timing, EV1527 Address/Key decode, binary bitstream, Time-Domain (`Envelope / I-Q / Inst. Freq`), and I/Q Constellation.
+- **Spectrogram & Derived Signal Inspector (`Inspector` tab — clean-room):**
+  - Interactive spectrogram with **FFT size** (`128-1024`), **Power Min / Max**, time **Zoom / Pan**, and **draggable Bandpass Channel Filter** (complex frequency shift + low-pass filter to isolate one channel inside wide HackRF captures).
+  - Stacked synchronized plots: **Spectrogram**, **Amplitude Demod**, **Frequency Demod**, **Phase Demod**, and **Raw I/Q**.
+  - **Multi-Symbol Time Cursors:** drag start/end boundaries, set `Symbols` count, read exact `Period`, `Rate`, `Symbol Period`, and `Symbol Rate`, slice symbols directly into the Decoding Chain, and export filtered `.wav`/`.cu8` time slices.
+  - Supports **SigMF (`.sigmf-meta` + `.sigmf-data`)**, `.cs16`, `.cs8`, `.cu8`, `.cf32`, `.cf64`, and `.wav` with zero-RAM chunk slicing for multi-GB captures.
+- **Signal Decoder, Decoding Chain & Multi-Burst Bit Diff (`Decoder & Chain` tab):**
+  - Real client-side DSP: Welch PSD, **99% OBW**, `-3 dB / -10 dB / -20 dB` bandwidths, SNR, carrier offset, modulation classification (`OOK/ASK`, `2-FSK`, `GFSK`, `FM-NFM`, `LoRa CSS`), pulse-width timing, EV1527 Address/Key decode, Time-Domain (`Envelope / I-Q / Inst. Freq`), and I/Q Constellation.
+  - **Decoding Chain:** stackable transforms — `Invert`, `Differential`, `NRZ-I`, `Manchester` (with error count), and **TI CC1101 DN504 9-bit LFSR Data Whitening** — plus live hex, ASCII, XOR checksum, and CRC-8.
+  - **Multi-Burst Bit Diff & Field Labels:** align repeated bursts, highlight changing bit columns (Key / Counter / CRC) vs constant bits, and attach named bit-range labels persisted in `localStorage`.
+- **Separate Receive & Authorized Bench Test TX (`RX / Test TX` tab):**
+  - Dedicated **Receive (RX)** console (start/stop, source select, buffer export, jump to Inspector).
+  - **Authorized Bench Test TX:** transmits only freshly synthesized, bounded (`<= 0.50 s`, RF amp OFF, TX gain `0-24 dB`) `CW / OOK / 2-FSK` user-defined `TEST_PATTERN_HEX` frames strictly within standard Sub-GHz ISM bands (`433.05-434.79`, `865-867`, `868-868.6`, `902-928 MHz`) for testing your own bench receiver or dummy load. **Raw replay of intercepted airwave IQ is intentionally disabled.**
 - **Reusable CC1101 Two-Button Firmware (`CC1101 Firmware` tab):**
   - One-time wiring diagram + pin table for **ESP32 DevKit V1 (3.3V native)** and **Arduino Nano (3.3V VCC + 5V-to-3.3V level shifters)** including **two physical push buttons (`BTN_RX` and `BTN_TX`)**.
   - Upload **once**: keep the exact same base sketch and update only the top `[ UPDATE ONLY THIS CONFIG BLOCK ]` — or retune live over USB Serial (`115200 baud`: `F 315.00`, `F 433.92`, `M 0|1|2`, `B <kHz>`, `R`, `T`).
-  - Hold **`BTN_TX`** to transmit the configured own-device bench `TEST_PATTERN_HEX`; release to return immediately to RX.
   - Copyable **`arduino-cli`** compile & upload commands for both boards.
 - **History & Multi-Format Export/Import:**
-  - Search, filter, pin, rename/notes, side-by-side comparison, `.csv`, `.json`, `.txt`, `.cu8`, and `.wav` export/import.
+  - Search, filter, pin, rename/notes, side-by-side comparison, `.csv`, `.json`, `.txt`, `.cu8`, `.cs8`, `.cs16`, `.cf32`, `.cf64`, `.sigmf`, and `.wav`.
 
 ---
 
@@ -99,7 +109,7 @@ node tests/test_dsp.mjs
 
 ## Security, Hardware & Compliance Note
 
-RF Scope is designed for Sub-GHz RF education, spectrum analysis, signal decoding, and testing your own authorized low-power ISM devices (such as a fixed-code DIY doorbell or bench receiver). Modern vehicle key fobs use encrypted rolling codes (KeeLoq / AES), so static replay does not work on them. Do not intercept, jam, or transmit to third-party devices or security systems. Follow your regional radio regulations (e.g., India WPC rules for `433.05-434.79 MHz` and `865-867 MHz`).
+RF Scope v4.0 is a clean-room MIT-licensed implementation inspired by standard SDR inspection and protocol analysis workflows (zero GPL source code copied). It is designed for Sub-GHz RF education, spectrum analysis, signal decoding, and testing your own authorized low-power ISM devices (such as a fixed-code DIY doorbell or dummy-loaded bench receiver). Raw IQ replay of intercepted transmissions is disabled, and modern vehicle key fobs use encrypted rolling codes (KeeLoq / AES). Follow your regional radio regulations (e.g., India WPC rules for `433.05-434.79 MHz` and `865-867 MHz`).
 
 ## License
 

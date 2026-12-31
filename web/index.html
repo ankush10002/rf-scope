@@ -27,7 +27,7 @@
               <span id="statusText">Idle</span>
             </span>
           </div>
-          <p class="brand-sub">Live Sub-GHz Spectrum Analyzer, Signal Decoder, WAV/IQ Recorder &amp; CC1101 Firmware Generator</p>
+          <p class="brand-sub">Sub-GHz Live Spectrum, Spectrogram Inspector, Protocol Decoding Chain, Bit Diff, RX/Test TX &amp; CC1101 Generator</p>
         </div>
       </div>
 
@@ -45,7 +45,7 @@
         <label class="btn" style="cursor:pointer;">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span>Import</span>
-          <input id="topFileInput" type="file" accept=".json,.cu8,.cs8,.cf32,.iq,.wav" class="hidden" />
+          <input id="topFileInput" type="file" accept=".json,.cu8,.cs8,.cs16,.sc16,.cf32,.fc32,.cf64,.fc64,.cfile,.iq,.wav,.sigmf-meta,.sigmf-data" multiple class="hidden" />
         </label>
 
         <div class="menu-wrap">
@@ -74,9 +74,17 @@
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h3l2-6 4 12 3-9 2 3h6"/></svg>
         <span>Live Spectrum</span>
       </button>
+      <button data-tab="inspector" class="tab-btn">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="1"/><path d="M3 14h4l2-2 3 6 2-4h7"/></svg>
+        <span>Inspector</span>
+      </button>
       <button data-tab="decoder" class="tab-btn">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        <span>Decoder</span>
+        <span>Decoder &amp; Chain</span>
+      </button>
+      <button data-tab="txrx" class="tab-btn">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6M8 6l4-4 4 4M12 22v-6M8 18l4 4 4-4M4 12h16"/></svg>
+        <span>RX / Test TX</span>
       </button>
       <button data-tab="mcu" class="tab-btn">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5"/></svg>
@@ -269,9 +277,48 @@
           <canvas id="liveWaterfallCanvas"></canvas>
         </div>
         <div class="row-between card-sub">
-          <span>Noise Floor</span>
+          <label class="row" style="gap:6px; min-width:170px;">
+            <span>Min</span>
+            <input id="wfMinSlider" type="range" min="-125" max="-50" step="1" value="-102" class="slider" style="width:110px;" />
+            <span id="wfMinVal" class="mono tnum">-102</span>
+          </label>
           <div id="wfLegendBar" class="wf-bar"></div>
-          <span>Peak Signal</span>
+          <label class="row" style="gap:6px; min-width:170px; justify-content:flex-end;">
+            <span>Max</span>
+            <input id="wfMaxSlider" type="range" min="-80" max="0" step="1" value="-34" class="slider" style="width:110px;" />
+            <span id="wfMaxVal" class="mono tnum">-34</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Live Protocol Sniffer (URH-style rolling frame log) -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Live Protocol Sniffer</h2>
+            <p class="card-sub">Auto-logs decoded Sub-GHz bursts detected above squelch during live RX or Demo stream</p>
+          </div>
+          <div class="row">
+            <span id="snifferCountBadge" class="badge mono tnum">0 frames</span>
+            <button id="snifferClearBtn" type="button" class="btn btn-sm">Clear Log</button>
+          </div>
+        </div>
+        <div class="table-wrap sniffer-scroll">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Source</th>
+                <th>Freq (MHz)</th>
+                <th>Mod</th>
+                <th>SNR</th>
+                <th>Hex / Bits</th>
+                <th style="text-align:right;">Open</th>
+              </tr>
+            </thead>
+            <tbody id="snifferTableBody" class="mono"></tbody>
+          </table>
+          <div id="snifferEmpty" class="card-sub" style="padding:12px; text-align:center;">Waiting for bursts above squelch threshold...</div>
         </div>
       </section>
 
@@ -286,6 +333,140 @@
         <div id="deviceDeck" class="row" style="gap:8px;"></div>
       </section>
     </main>
+
+    <!-- ==================== TAB 2: SPECTROGRAM INSPECTOR (Inspectrum-style) ==================== -->
+    <section id="panel-inspector" class="panel hidden">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title" style="font-size:15px;">Spectrogram &amp; Derived Signal Inspector</h2>
+            <p id="inspMetaText" class="card-sub mono">Load active capture, live buffer snapshot, or slice a multi-GB IQ/SigMF file directly</p>
+          </div>
+          <div class="row">
+            <button id="inspLoadActiveBtn" type="button" class="btn btn-sm btn-primary">Load Active Burst</button>
+            <button id="inspLoadLiveBtn" type="button" class="btn btn-sm">Load Live Buffer</button>
+            <label class="btn btn-sm" style="cursor:pointer;">
+              <span>Open IQ / SigMF</span>
+              <input id="inspFileInput" type="file" accept=".cu8,.cs8,.cs16,.sc16,.cf32,.fc32,.cf64,.fc64,.cfile,.iq,.wav,.sigmf-meta,.sigmf-data" multiple class="hidden" />
+            </label>
+            <button id="inspExportSliceWavBtn" type="button" class="btn btn-sm">Export Slice .wav</button>
+            <button id="inspExportSliceCu8Btn" type="button" class="btn btn-sm">Export Slice .cu8</button>
+          </div>
+        </div>
+
+        <div class="grid-5-controls">
+          <label class="field">
+            <span class="field-label">Spectrogram FFT</span>
+            <select id="inspFftSelect" class="select mono">
+              <option value="128">128 pt</option>
+              <option value="256" selected>256 pt</option>
+              <option value="512">512 pt</option>
+              <option value="1024">1024 pt</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Power Min: <strong id="inspPowMinVal" class="mono tnum">-95 dB</strong></span>
+            <input id="inspPowMinSlider" type="range" min="-130" max="-20" step="1" value="-95" class="slider" />
+          </label>
+          <label class="field">
+            <span class="field-label">Power Max: <strong id="inspPowMaxVal" class="mono tnum">-15 dB</strong></span>
+            <input id="inspPowMaxSlider" type="range" min="-60" max="10" step="1" value="-15" class="slider" />
+          </label>
+          <label class="field">
+            <span class="field-label">Time Zoom: <strong id="inspZoomVal" class="mono tnum">1.0x</strong></span>
+            <input id="inspZoomSlider" type="range" min="1" max="16" step="0.5" value="1" class="slider" />
+          </label>
+          <label class="field">
+            <span class="field-label">Time Pan</span>
+            <input id="inspPanSlider" type="range" min="0" max="100" step="0.5" value="0" class="slider" />
+          </label>
+        </div>
+
+        <div class="subbox grid-4" style="align-items:end;">
+          <label class="row" style="gap:6px; cursor:pointer; padding-bottom:6px;">
+            <input id="inspFilterEnable" type="checkbox" />
+            <span class="field-label fw-600">Bandpass Channel Filter</span>
+          </label>
+          <label class="field">
+            <span class="field-label">Channel Offset: <strong id="inspChOffVal" class="mono tnum">0.0 kHz</strong></span>
+            <input id="inspChOffSlider" type="range" min="-45" max="45" step="0.5" value="0" class="slider" />
+          </label>
+          <label class="field">
+            <span class="field-label">Channel BW: <strong id="inspChBwVal" class="mono tnum">60.0 kHz</strong></span>
+            <input id="inspChBwSlider" type="range" min="4" max="100" step="1" value="60" class="slider" />
+          </label>
+          <div id="inspFileSliceWrap" class="row hidden" style="gap:6px;">
+            <label class="field grow">
+              <span class="field-label">File Sample Offset</span>
+              <input id="inspSliceOffset" type="number" min="0" step="10000" value="0" class="input mono" />
+            </label>
+            <button id="inspSliceReadBtn" type="button" class="btn btn-sm">Read 120k</button>
+          </div>
+        </div>
+
+        <!-- Stacked Synchronized Spectrogram + Derived Plots -->
+        <div class="insp-stack">
+          <div class="insp-pane insp-pane-spec">
+            <span class="insp-label">Spectrogram (drag vertical edges for symbol cursors · drag band to filter)</span>
+            <canvas id="inspSpecCanvas" class="cursor-cross"></canvas>
+          </div>
+          <div class="insp-pane insp-pane-trace">
+            <span class="insp-label">Amplitude Demod (Envelope)</span>
+            <canvas id="inspAmpCanvas"></canvas>
+          </div>
+          <div class="insp-pane insp-pane-trace">
+            <span class="insp-label">Frequency Demod (Inst. dPhase/dt)</span>
+            <canvas id="inspFreqCanvas"></canvas>
+          </div>
+          <div class="insp-pane insp-pane-trace">
+            <span class="insp-label">Phase Demod (rad)</span>
+            <canvas id="inspPhaseCanvas"></canvas>
+          </div>
+          <div class="insp-pane insp-pane-trace">
+            <span class="insp-label">I / Q Samples</span>
+            <canvas id="inspIqCanvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Symbol-grid Time Cursors & Bit Extractor -->
+        <div class="subbox" style="display:flex; flex-direction:column; gap:8px;">
+          <div class="row-between">
+            <div class="row" style="gap:12px;">
+              <label class="row" style="gap:6px; cursor:pointer;">
+                <input id="inspCursorEnable" type="checkbox" checked />
+                <span class="fw-600" style="font-size:12px;">Multi-Symbol Time Cursors</span>
+              </label>
+              <label class="row" style="gap:6px;">
+                <span class="field-label">Symbols</span>
+                <input id="inspSymbolsInput" type="number" min="1" max="512" value="16" class="input mono" style="width:72px;" />
+              </label>
+              <label class="row" style="gap:6px;">
+                <span class="field-label">Slice Source</span>
+                <select id="inspSliceSource" class="select mono" style="width:110px;">
+                  <option value="amp" selected>Amplitude</option>
+                  <option value="freq">Freq Demod</option>
+                </select>
+              </label>
+              <label class="row" style="gap:6px;">
+                <span class="field-label">Threshold</span>
+                <input id="inspThreshSlider" type="range" min="0" max="100" value="50" class="slider" style="width:90px;" />
+              </label>
+            </div>
+            <div class="row">
+              <button id="inspExtractBitsBtn" type="button" class="btn btn-sm btn-primary">Extract Bits to Chain</button>
+              <button id="inspSendToDecoderBtn" type="button" class="btn btn-sm">Analyze Filtered Burst</button>
+            </div>
+          </div>
+          <div class="grid-4 mono tnum" style="font-size:12px;">
+            <div class="metric"><div class="metric-k">Selection Period</div><div id="inspPeriodVal" class="metric-v">--</div></div>
+            <div class="metric"><div class="metric-k">Selection Rate</div><div id="inspRateVal" class="metric-v">--</div></div>
+            <div class="metric"><div class="metric-k">Symbol Period</div><div id="inspSymPeriodVal" class="metric-v">--</div></div>
+            <div class="metric"><div class="metric-k">Symbol Rate</div><div id="inspSymRateVal" class="metric-v">--</div></div>
+          </div>
+          <div id="inspExtractedPreview" class="bit-box mono" style="max-height:70px; font-size:12px;">Enable cursors and click "Extract Bits to Chain" to slice symbols from the selected window.</div>
+        </div>
+      </div>
+    </section>
 
     <!-- ==================== TAB 2: SIGNAL DECODER ==================== -->
     <section id="panel-decoder" class="panel hidden">
@@ -438,9 +619,178 @@
           </div>
         </div>
       </div>
+
+      <!-- URH-style Decoding Chain -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Decoding Chain (URH-style Bit Pipeline)</h3>
+            <p class="card-sub">Stack transforms on recovered bits (or bits sliced in Inspector). Includes TI CC1101 DN504 9-bit LFSR data whitening.</p>
+          </div>
+          <div class="row">
+            <button id="chainResetBtn" type="button" class="btn btn-sm">Reset Chain</button>
+            <button id="chainCopyHexBtn" type="button" class="btn btn-sm btn-primary">Copy Decoded</button>
+          </div>
+        </div>
+        <div class="row" style="gap:8px;">
+          <button type="button" data-chain="invert" class="chain-chip">Invert</button>
+          <button type="button" data-chain="diff" class="chain-chip">Differential</button>
+          <button type="button" data-chain="nrzi" class="chain-chip">NRZ-I</button>
+          <button type="button" data-chain="manchester" class="chain-chip">Manchester</button>
+          <button type="button" data-chain="cc1101" class="chain-chip">CC1101 Whitening</button>
+          <span id="chainSourceTag" class="badge mono">Source: Auto-Decoder</span>
+        </div>
+        <div class="grid-3">
+          <div class="metric"><div class="metric-k">Output Hex</div><div id="chainHexVal" class="metric-v">--</div><div id="chainLenVal" class="metric-s">0 bits</div></div>
+          <div class="metric"><div class="metric-k">ASCII Preview</div><div id="chainAsciiVal" class="metric-v">--</div><div id="chainErrVal" class="metric-s">0 errors</div></div>
+          <div class="metric"><div class="metric-k">Checksum (XOR / CRC-8)</div><div id="chainCrcVal" class="metric-v">--</div><div id="chainOrderVal" class="metric-s">Pass-through</div></div>
+        </div>
+        <div id="chainBitsBox" class="bit-box mono" style="max-height:90px;">--</div>
+      </div>
+
+      <!-- URH-style Multi-Burst Bit Diff & Field Labels -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Multi-Burst Bit Diff &amp; Field Labels</h3>
+            <p class="card-sub">Compare repeated captures of your own device. Highlighted amber columns mark changing bits (Key / Counter / CRC).</p>
+          </div>
+          <div class="row">
+            <button id="diffAddActiveBtn" type="button" class="btn btn-sm btn-primary">Add Active Burst</button>
+            <button id="diffLoadRecentBtn" type="button" class="btn btn-sm">Load Recent</button>
+            <button id="diffClearBtn" type="button" class="btn btn-sm btn-ghost">Clear</button>
+          </div>
+        </div>
+        <div id="diffMatrixWrap" class="diff-wrap">
+          <div class="card-sub" style="padding:6px 0;">Add 2 or more bursts (or click Load Recent) to compare bits side by side.</div>
+        </div>
+        <div class="row" style="gap:8px; align-items:end;">
+          <label class="field" style="width:140px;">
+            <span class="field-label">Field Name</span>
+            <input id="fieldNameInput" type="text" placeholder="Address / Key / CRC" class="input" />
+          </label>
+          <label class="field" style="width:86px;">
+            <span class="field-label">Start Bit</span>
+            <input id="fieldStartInput" type="number" min="0" value="0" class="input mono" />
+          </label>
+          <label class="field" style="width:86px;">
+            <span class="field-label">End Bit</span>
+            <input id="fieldEndInput" type="number" min="0" value="7" class="input mono" />
+          </label>
+          <button id="fieldAddBtn" type="button" class="btn btn-sm">Add Field Label</button>
+          <div id="fieldTagsRow" class="row grow" style="gap:6px;"></div>
+        </div>
+      </div>
     </section>
 
-    <!-- ==================== TAB 3: CC1101 FIRMWARE & WIRING ==================== -->
+    <!-- ==================== TAB 4: SEPARATE RECEIVE & AUTHORIZED TEST TX ==================== -->
+    <section id="panel-txrx" class="panel hidden">
+      <div class="grid-2">
+        <!-- Receive Card -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title" style="font-size:15px;">Receive (RX) Console</h2>
+              <p class="card-sub">Continuous Sub-GHz capture via HackRF One, RTL-SDR, or Demo stream</p>
+            </div>
+            <span id="rxPanelBadge" class="badge badge-warn">Idle</span>
+          </div>
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label">RX Hardware Source</span>
+              <select id="rxPanelSource" class="select">
+                <option value="demo">Demo Stream (Simulated)</option>
+                <option value="rtl_sdr">RTL-SDR (Live Hardware)</option>
+                <option value="hackrf">HackRF One (Live Hardware)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">RX Frequency (300-928 MHz)</span>
+              <input id="rxPanelFreq" type="number" step="0.001" min="300" max="928" value="433.920" class="input mono" />
+            </label>
+          </div>
+          <div class="row" style="gap:8px;">
+            <button id="rxPanelStartBtn" type="button" class="btn btn-ok grow">Start Receive</button>
+            <button id="rxPanelStopBtn" type="button" class="btn btn-danger grow">Stop Receive</button>
+          </div>
+          <div class="row" style="gap:8px;">
+            <button id="rxPanelSaveWavBtn" type="button" class="btn btn-sm">Save Buffer .wav</button>
+            <button id="rxPanelSaveCu8Btn" type="button" class="btn btn-sm">Save Buffer .cu8</button>
+            <button id="rxPanelOpenInspBtn" type="button" class="btn btn-sm btn-primary">Inspect Buffer</button>
+            <button id="rxPanelOpenLiveBtn" type="button" class="btn btn-sm">Open Live Spectrum</button>
+          </div>
+          <div id="rxPanelSummary" class="subbox card-sub mono">RX Buffer: 0 samples | Sniffer frames: 0 | Status: Idle</div>
+        </div>
+
+        <!-- Authorized Bench Test TX Card (NO raw replay) -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title" style="font-size:15px;">Authorized Bench Test TX</h2>
+              <p class="card-sub">Synthesize a bounded low-power test pattern for your own ISM receiver</p>
+            </div>
+            <span class="badge badge-ok">ISM Bands Only</span>
+          </div>
+          <div class="notice notice-warn">
+            <strong>Policy &amp; Scope Guard:</strong> Raw replay of captured/intercepted airwave IQ is intentionally disabled. This panel transmits only fresh synthetic <code>CW / OOK / 2-FSK</code> bench test frames inside standard low-power ISM bands (<code>433.05-434.79</code>, <code>865-867</code>, <code>868-868.6</code>, <code>902-928 MHz</code>), max <code>0.50 s</code>, RF amp OFF.
+          </div>
+          <div class="grid-3">
+            <label class="field">
+              <span class="field-label">TX Mode</span>
+              <select id="txModeSelect" class="select mono">
+                <option value="ook" selected>OOK / ASK</option>
+                <option value="2fsk">2-FSK</option>
+                <option value="cw">CW Test Tone</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">ISM Frequency (MHz)</span>
+              <input id="txFreqInput" type="number" step="0.001" min="433.05" max="928" value="433.920" class="input mono" />
+            </label>
+            <label class="field">
+              <span class="field-label">Test Pattern Hex</span>
+              <input id="txHexInput" type="text" maxlength="16" value="5A9C31" class="input mono" style="text-transform:uppercase;" />
+            </label>
+          </div>
+          <div class="row-nowrap">
+            <span class="field-label">ISM Bands:</span>
+            <button type="button" data-txfreq="433.920" class="preset-chip">433.92 MHz</button>
+            <button type="button" data-txfreq="865.063" class="preset-chip">865.06 MHz</button>
+            <button type="button" data-txfreq="868.350" class="preset-chip">868.35 MHz</button>
+            <button type="button" data-txfreq="915.000" class="preset-chip">915.00 MHz</button>
+          </div>
+          <div class="grid-4">
+            <label class="field">
+              <span class="field-label">Pulse (us)</span>
+              <input id="txPulseInput" type="number" min="200" max="5000" step="10" value="350" class="input mono" />
+            </label>
+            <label class="field">
+              <span class="field-label">FSK Dev (Hz)</span>
+              <input id="txDevInput" type="number" min="2000" max="50000" step="1000" value="15000" class="input mono" />
+            </label>
+            <label class="field">
+              <span class="field-label">Repeats (1-3)</span>
+              <input id="txRepeatsInput" type="number" min="1" max="3" value="1" class="input mono" />
+            </label>
+            <label class="field">
+              <span class="field-label">TX Gain (0-24 dB)</span>
+              <input id="txGainInput" type="number" min="0" max="24" step="1" value="8" class="input mono" />
+            </label>
+          </div>
+          <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer;">
+            <input id="txConfirmCheck" type="checkbox" style="margin-top:2px; flex-shrink:0;" />
+            <span class="card-sub">I confirm this transmits a synthetic test pattern to my own authorized receiver or dummy load inside a legal ISM band.</span>
+          </label>
+          <div class="row" style="gap:8px;">
+            <button id="txSendHackrfBtn" type="button" class="btn btn-primary grow">Transmit Test Pattern (HackRF)</button>
+            <button id="txSyncMcuBtn" type="button" class="btn grow">Open in CC1101 Firmware</button>
+          </div>
+          <div id="txStatusBox" class="subbox card-sub mono">TX Log: Ready (no transmission sent)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: CC1101 FIRMWARE & WIRING ==================== -->
     <section id="panel-mcu" class="panel hidden">
       <div class="card">
         <div class="card-head">
@@ -653,7 +1003,7 @@
       <div class="grid-2">
         <div class="card">
           <h2 class="card-title">Import Real RF Capture File</h2>
-          <p class="card-sub">Load RTL-SDR (<code>.cu8</code>), HackRF (<code>.cs8</code>), GNU Radio (<code>.cf32</code>), Stereo I/Q or Audio (<code>.wav</code>), or saved RF Scope (<code>.json</code>) files for full DSP analysis and decoding.</p>
+          <p class="card-sub">Load RTL-SDR (<code>.cu8</code>), HackRF (<code>.cs8</code>), BladeRF (<code>.cs16</code>), GNU Radio (<code>.cf32</code>/<code>.cf64</code>), <strong>SigMF</strong> (<code>.sigmf-meta</code> + <code>.sigmf-data</code>), Stereo I/Q (<code>.wav</code>), or RF Scope (<code>.json</code>). Multi-GB raw files open directly in the <strong>Inspector</strong> using zero-RAM chunk slicing.</p>
           <div class="grid-2">
             <label class="field">
               <span class="field-label">File Center Frequency (MHz)</span>
@@ -665,12 +1015,12 @@
             </label>
           </div>
           <div id="dropZone" class="dropzone">
-            <div class="fw-600">Drop capture file here or click to browse</div>
-            <div class="card-sub mono" style="margin-top:4px;">.cu8  .cs8  .cf32  .wav  .json</div>
-            <input id="dropFileInput" type="file" accept=".json,.cu8,.cs8,.cf32,.iq,.wav" class="hidden" />
+            <div class="fw-600">Drop capture file(s) here or click to browse</div>
+            <div class="card-sub mono" style="margin-top:4px;">.cu8  .cs8  .cs16  .cf32  .cf64  .sigmf-meta/.data  .wav  .json</div>
+            <input id="dropFileInput" type="file" accept=".json,.cu8,.cs8,.cs16,.sc16,.cf32,.fc32,.cf64,.fc64,.cfile,.iq,.wav,.sigmf-meta,.sigmf-data" multiple class="hidden" />
           </div>
           <div class="notice">
-            <strong>Live Hardware Requirement:</strong> Software alone cannot sense radio waves from the air. Connect an <strong>RTL-SDR</strong> (RX only, ~300-928 MHz), <strong>HackRF One</strong> (RX/TX), or a <strong>CC1101 + ESP32/Nano</strong> module to detect real physical Sub-GHz transmissions.
+            <strong>Live Hardware Requirement:</strong> Software alone cannot sense radio waves from the air. Connect an <strong>RTL-SDR</strong> (RX only, ~300-928 MHz), <strong>HackRF One</strong> (RX + authorized ISM bench test TX), or a <strong>CC1101 + ESP32/Nano</strong> module to work with real Sub-GHz signals.
           </div>
         </div>
 
@@ -707,8 +1057,8 @@ rtl_sdr -f 433920000 -s 250000 -
     </section>
 
     <footer class="footer">
-      <span>RF Scope v3.0 — Sub-GHz Analyzer &amp; CC1101 Workbench (Offline Radix-2 FFT, Welch PSD, 99% OBW, EV1527/2-FSK/GFSK/NFM/LoRa)</span>
-      <span>Local storage + WAV / CU8 / JSON / CSV export</span>
+      <span>RF Scope v4.0 — Sub-GHz Spectrum, Spectrogram Inspector, Decoding Chain, Bit Diff, RX/Test TX &amp; CC1101 Workbench</span>
+      <span>100% Offline · MIT License · WAV / CU8 / SigMF / JSON / CSV</span>
     </footer>
   </div>
 
@@ -1366,6 +1716,166 @@ rtl_sdr -f 433920000 -s 250000 -
   }
 
   // =========================================================================
+  // 4B. V4 INSPECTOR, SIGMF & DECODING CHAIN PURE HELPERS (MIT Clean-Room)
+  // =========================================================================
+  function parseSigmfDatatype(dt) {
+    const s = String(dt || "cf32_le").toLowerCase();
+    if (s.startsWith("cu8") || s.startsWith("uc8") || s === "ci8_u") return { fmt: "cu8", bps: 2 };
+    if (s.startsWith("ci8") || s.startsWith("cs8")) return { fmt: "cs8", bps: 2 };
+    if (s.startsWith("ci16") || s.startsWith("cs16")) return { fmt: "cs16", bps: 4 };
+    if (s.startsWith("cf64")) return { fmt: "cf64", bps: 16 };
+    return { fmt: "cf32", bps: 8 };
+  }
+
+  function decodeRawIQBuffer(buf, fmt, maxSamples = 120000) {
+    const dv = new DataView(buf);
+    if (fmt === "cf64") {
+      const c = Math.min(maxSamples, Math.floor(buf.byteLength / 16));
+      const I = new Float32Array(c), Q = new Float32Array(c);
+      for (let i = 0; i < c; i++) { I[i] = dv.getFloat64(i * 16, true); Q[i] = dv.getFloat64(i * 16 + 8, true); }
+      return { I, Q };
+    }
+    if (fmt === "cf32") {
+      const c = Math.min(maxSamples, Math.floor(buf.byteLength / 8));
+      const I = new Float32Array(c), Q = new Float32Array(c);
+      for (let i = 0; i < c; i++) { I[i] = dv.getFloat32(i * 8, true); Q[i] = dv.getFloat32(i * 8 + 4, true); }
+      return { I, Q };
+    }
+    if (fmt === "cs16") {
+      const c = Math.min(maxSamples, Math.floor(buf.byteLength / 4));
+      const I = new Float32Array(c), Q = new Float32Array(c);
+      for (let i = 0; i < c; i++) { I[i] = dv.getInt16(i * 4, true) / 32768; Q[i] = dv.getInt16(i * 4 + 2, true) / 32768; }
+      return { I, Q };
+    }
+    if (fmt === "cs8") {
+      const s = new Int8Array(buf), c = Math.min(maxSamples, s.length >> 1);
+      const I = new Float32Array(c), Q = new Float32Array(c);
+      for (let i = 0; i < c; i++) { I[i] = s[i * 2] / 128; Q[i] = s[i * 2 + 1] / 128; }
+      return { I, Q };
+    }
+    const u = new Uint8Array(buf), c = Math.min(maxSamples, u.length >> 1);
+    const I = new Float32Array(c), Q = new Float32Array(c);
+    for (let i = 0; i < c; i++) { I[i] = (u[i * 2] - 127.5) / 127.5; Q[i] = (u[i * 2 + 1] - 127.5) / 127.5; }
+    return { I, Q };
+  }
+
+  function formatFromFilename(name) {
+    const n = String(name || "").toLowerCase();
+    if (n.endsWith(".cf64") || n.endsWith(".fc64")) return { fmt: "cf64", bps: 16 };
+    if (n.endsWith(".cf32") || n.endsWith(".fc32") || n.endsWith(".cfile")) return { fmt: "cf32", bps: 8 };
+    if (n.endsWith(".cs16") || n.endsWith(".sc16") || n.endsWith(".c16")) return { fmt: "cs16", bps: 4 };
+    if (n.endsWith(".cs8") || n.endsWith(".sc8") || n.endsWith(".c8")) return { fmt: "cs8", bps: 2 };
+    return { fmt: "cu8", bps: 2 };
+  }
+
+  function applyBandpassFilter(I, Q, fs, offsetHz, bwHz) {
+    const n = I.length;
+    if (n < 8) return { I, Q };
+    const shift = -2 * Math.PI * offsetHz / fs;
+    const sI = new Float32Array(n), sQ = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const ang = shift * k, c = Math.cos(ang), s = Math.sin(ang);
+      sI[k] = I[k] * c - Q[k] * s;
+      sQ[k] = I[k] * s + Q[k] * c;
+    }
+    // Two-pass moving average low-pass (triangular kernel, fast & zero ringing)
+    const tap = Math.max(1, Math.min(256, Math.round(fs / Math.max(2000, bwHz))));
+    const smoothPass = (arr) => {
+      const out = new Float32Array(n);
+      let acc = 0, half = tap >> 1;
+      for (let i = 0; i < n; i++) {
+        acc += arr[i];
+        if (i >= tap) acc -= arr[i - tap];
+        const denom = Math.min(i + 1, tap);
+        out[Math.max(0, i - half)] = acc / denom;
+      }
+      return out;
+    };
+    return { I: smoothPass(smoothPass(sI)), Q: smoothPass(smoothPass(sQ)) };
+  }
+
+  // TI CC1101 DN504 PN9 data whitening (x^9 + x^5 + 1, seed 0x1FF)
+  function cc1101WhitenBytes(byteArr) {
+    let lfsr = 0x1FF;
+    const out = new Uint8Array(byteArr.length);
+    for (let i = 0; i < byteArr.length; i++) {
+      out[i] = byteArr[i] ^ (lfsr & 0xFF);
+      for (let b = 0; b < 8; b++) {
+        const fb = ((lfsr >> 0) ^ (lfsr >> 5)) & 1;
+        lfsr = (lfsr >> 1) | (fb << 8);
+      }
+    }
+    return out;
+  }
+
+  function bitsToBytes(bitsStr) {
+    const clean = bitsStr.replace(/[^01]/g, "");
+    const nBytes = Math.floor(clean.length / 8);
+    const out = new Uint8Array(nBytes);
+    for (let i = 0; i < nBytes; i++) out[i] = parseInt(clean.slice(i * 8, i * 8 + 8), 2);
+    return out;
+  }
+
+  function bytesToBits(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(2).padStart(8, "0");
+    return s;
+  }
+
+  function crc8Bytes(bytes) {
+    let crc = 0x00;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (let b = 0; b < 8; b++) crc = (crc & 0x80) ? (((crc << 1) ^ 0x07) & 0xFF) : ((crc << 1) & 0xFF);
+    }
+    return crc;
+  }
+
+  function applyDecodingChain(rawBits, ops) {
+    let bits = String(rawBits || "").replace(/[^01]/g, "");
+    let errors = 0;
+    const applied = [];
+    for (const op of (ops || [])) {
+      if (!bits.length) break;
+      if (op === "invert") {
+        bits = [...bits].map(c => c === "1" ? "0" : "1").join("");
+        applied.push("Invert");
+      } else if (op === "diff") {
+        let o = bits[0];
+        for (let i = 1; i < bits.length; i++) o += (bits[i] === bits[i - 1] ? "0" : "1");
+        bits = o;
+        applied.push("Diff");
+      } else if (op === "nrzi") {
+        let o = "1";
+        for (let i = 1; i < bits.length; i++) o += (bits[i] === bits[i - 1] ? "1" : "0");
+        bits = o;
+        applied.push("NRZ-I");
+      } else if (op === "manchester") {
+        let o = "";
+        for (let i = 0; i + 1 < bits.length; i += 2) {
+          const p = bits[i] + bits[i + 1];
+          if (p === "01") o += "0";
+          else if (p === "10") o += "1";
+          else { o += "0"; errors++; }
+        }
+        bits = o;
+        applied.push("Manchester");
+      } else if (op === "cc1101") {
+        const bytes = bitsToBytes(bits);
+        if (bytes.length) bits = bytesToBits(cc1101WhitenBytes(bytes));
+        applied.push("CC1101-PN9");
+      }
+    }
+    const bytes = bitsToBytes(bits);
+    const hex = bytes.length ? ("0x" + [...bytes].map(b => b.toString(16).toUpperCase().padStart(2, "0")).join("")) : (bits.length ? "0x" + parseInt(bits.slice(0, 16), 2).toString(16).toUpperCase() : "--");
+    const ascii = bytes.length ? [...bytes].map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : ".").join("") : "--";
+    let xorSum = 0;
+    for (let i = 0; i < bytes.length; i++) xorSum ^= bytes[i];
+    const crc = bytes.length ? crc8Bytes(bytes) : 0;
+    return { bits, hex, ascii, errors, applied, byteCount: bytes.length, xorSum, crc8: crc };
+  }
+
+  // =========================================================================
   // 5. STATE
   // =========================================================================
   const STORAGE_KEY = "rf_scope_subghz_v3";
@@ -1379,6 +1889,7 @@ rtl_sdr -f 433920000 -s 250000 -
   let liveSource = "demo", liveFreqMHz = 433.920, liveRate = 250000, liveGain = 0, liveFftSize = 2048;
   let liveVgaGain = 20, liveAmpEnable = false;
   let liveSquelchDb = -72, liveTimer = null, liveLastSeq = -1;
+  let wfMinDb = -102, wfMaxDb = -34;
   let liveSessionId = 0, pollInFlight = false;
   const SDR_PATHS_KEY = "rf_scope_sdr_paths";
   let customSdrPaths = { rtl_sdr_bin: "", hackrf_bin: "" };
@@ -1392,6 +1903,22 @@ rtl_sdr -f 433920000 -s 250000 -
   let livePsdDb = new Float32Array(2048).fill(-98);
   let livePeakHold = null, showPeakHold = false;
   let liveWfRows = [];
+  let snifferLog = [];
+
+  // v4 Inspector, Decoding Chain & Multi-Burst Bit Diff state
+  let inspIQ = null; // { I, Q, fs, fcHz, label }
+  let inspFilteredIQ = null;
+  let inspFileRef = null; // { file, fmt, bps, fs, fcHz, totalSamples }
+  let inspFftSize = 256, inspPowMin = -95, inspPowMax = -15, inspZoom = 1, inspPan = 0;
+  let inspFilterOn = false, inspChOffFrac = 0, inspChBwFrac = 0.25;
+  let inspCursorOn = true, inspCurStart = 0.2, inspCurEnd = 0.8, inspDragMode = "";
+  let inspExtractedBits = "";
+  let chainOps = [];
+  let chainOverrideBits = "";
+  let diffBursts = []; // [{ id, label, bits }]
+  const FIELDS_KEY = "rf_scope_bit_fields";
+  let fieldLabels = [];
+  try { const fl = JSON.parse(localStorage.getItem(FIELDS_KEY) || "[]"); if (Array.isArray(fl)) fieldLabels = fl; } catch (_) {}
   let liveRecI = [], liveRecQ = []; // Rolling IQ buffer (last ~120k samples) for WAV/CU8 save!
   let demoQueueIQ = null, demoQueueMeta = null, demoQueuePos = 0, lastAutoCapMs = 0;
   let freqZoom = 1, freqCenterFrac = 0.5, markersOn = false, markerABin = -1, markerBBin = -1;
@@ -2064,7 +2591,7 @@ rtl_sdr -f 433920000 -s 250000 -
           const cp = frac * (cols - 1), c0 = Math.max(0, Math.min(cols - 1, Math.floor(cp)));
           const c1 = Math.max(0, Math.min(cols - 1, c0 + 1));
           const val = row[c0] * (1 - (cp - c0)) + row[c1] * (cp - c0);
-          const norm = (val + 102) / 68;
+          const norm = (val - wfMinDb) / Math.max(4, wfMaxDb - wfMinDb);
           const [r, g, b] = heatColor(norm);
           const p = (y * w + x) * 4;
           img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
@@ -2647,6 +3174,29 @@ void loop() {
   // =========================================================================
   // 10. CAPTURE, AUDIO, EXPORT, IMPORT & BRIDGE
   // =========================================================================
+  function renderSniffer() {
+    const tb = document.getElementById("snifferTableBody");
+    const emp = document.getElementById("snifferEmpty");
+    document.getElementById("snifferCountBadge").textContent = `${snifferLog.length} frames`;
+    if (!snifferLog.length) { tb.innerHTML = ""; emp.classList.remove("hidden"); return; }
+    emp.classList.add("hidden");
+    tb.innerHTML = snifferLog.slice(0, 40).map(item => `
+      <tr>
+        <td class="tnum">${esc(item.time)}</td>
+        <td>${esc(item.source)}</td>
+        <td class="tnum">${item.freqMHz.toFixed(3)}</td>
+        <td>${esc(item.mod)}</td>
+        <td class="tnum">${item.snrDb.toFixed(1)} dB</td>
+        <td class="truncate" style="max-width:210px;">${esc(item.hex || item.bits || "--")}</td>
+        <td style="text-align:right;"><button type="button" data-sniff-id="${esc(item.entryId)}" class="btn btn-sm">Open</button></td>
+      </tr>
+    `).join("");
+    tb.querySelectorAll("[data-sniff-id]").forEach(b => b.addEventListener("click", () => {
+      const e = historyList.find(h => h.id === b.dataset.sniffId);
+      if (e) { currentEntry = e; chainOverrideBits = ""; renderDecoderDetails(); renderDecoderPlots(); renderDecodingChain(); switchTab("decoder"); }
+    }));
+  }
+
   function recordCapture(I, Q, fs, fcHz, label, notes, source, meta = {}, quiet = false) {
     const analysis = analyzeIQ(I, Q, fs, fcHz, { ...meta, fftSize: liveFftSize });
     lastRawIQ = { I, Q, fs, fcHz, label, meta };
@@ -2659,10 +3209,393 @@ void loop() {
     const entry = { id: "sig_" + Date.now() + "_" + Math.floor(Math.random() * 999), seq, timestamp: new Date().toISOString(), label, notes: notes || "", source, pinned: false, matchedSeq, analysis };
     historyList.unshift(entry);
     currentEntry = entry;
+    chainOverrideBits = "";
     mcuCustomFreqMHz = null; mcuCustomHex = null;
-    saveHistory(); renderDecoderDetails(); renderHistory(); renderMcuPanel(); renderDecoderPlots();
+    snifferLog.unshift({
+      entryId: entry.id,
+      time: new Date(entry.timestamp).toLocaleTimeString(),
+      source: source === "live-sdr" ? "Live SDR" : (source === "live-demo" ? "Demo" : (source === "file" ? "File" : "Sim")),
+      freqMHz: analysis.measuredFcHz / 1e6,
+      mod: analysis.modType,
+      snrDb: analysis.snrDb,
+      hex: analysis.decodedHex || "",
+      bits: (analysis.decodedBits || "").slice(0, 24),
+    });
+    if (snifferLog.length > 80) snifferLog.pop();
+    saveHistory(); renderDecoderDetails(); renderHistory(); renderMcuPanel(); renderDecoderPlots(); renderSniffer(); renderDecodingChain(); renderRxPanel();
     if (!quiet) toast(`Decoded: ${analysis.modFamily} / ${analysis.modType} (${fmtBw(analysis.obwHz)})`);
     return entry;
+  }
+
+  // ---- v4.0: Inspectrum-style Spectrogram & Derived Plots ----
+  function loadIQIntoInspector(I, Q, fs, fcHz, label, fileRef = null) {
+    if (!I || !I.length) return;
+    inspIQ = { I, Q, fs, fcHz, label };
+    inspFileRef = fileRef;
+    inspZoom = 1; inspPan = 0;
+    inspCurStart = 0.15; inspCurEnd = 0.85;
+    document.getElementById("inspZoomSlider").value = "1";
+    document.getElementById("inspPanSlider").value = "0";
+    document.getElementById("inspZoomVal").textContent = "1.0x";
+    document.getElementById("inspFileSliceWrap").classList.toggle("hidden", !fileRef);
+    const durMs = (I.length / fs) * 1000;
+    const extra = fileRef ? ` | file total ${fileRef.totalSamples.toLocaleString()} samples (${fileRef.fmt.toUpperCase()})` : "";
+    document.getElementById("inspMetaText").textContent = `${label} | ${I.length.toLocaleString()} samples | ${(fs / 1000).toFixed(1)} kS/s | ${durMs.toFixed(1)} ms${extra}`;
+    updateInspFiltered();
+    renderInspectorPlots();
+  }
+
+  function updateInspFiltered() {
+    if (!inspIQ) { inspFilteredIQ = null; return; }
+    if (!inspFilterOn) { inspFilteredIQ = { I: inspIQ.I, Q: inspIQ.Q, fs: inspIQ.fs, fcHz: inspIQ.fcHz }; return; }
+    const offHz = inspChOffFrac * inspIQ.fs;
+    const bwHz = Math.max(2000, inspChBwFrac * inspIQ.fs);
+    const f = applyBandpassFilter(inspIQ.I, inspIQ.Q, inspIQ.fs, offHz, bwHz);
+    inspFilteredIQ = { I: f.I, Q: f.Q, fs: inspIQ.fs, fcHz: inspIQ.fcHz + offHz };
+  }
+
+  function getInspWindowIndices() {
+    if (!inspIQ) return { s0: 0, s1: 0, len: 0 };
+    const total = inspIQ.I.length;
+    const winLen = Math.max(128, Math.floor(total / Math.max(1, inspZoom)));
+    const maxStart = Math.max(0, total - winLen);
+    const s0 = Math.floor((inspPan / 100) * maxStart);
+    return { s0, s1: Math.min(total, s0 + winLen), len: winLen };
+  }
+
+  function computeInspDerived(src, s0, s1) {
+    const len = Math.max(1, s1 - s0);
+    const amp = new Float32Array(len);
+    const freq = new Float32Array(len);
+    const phase = new Float32Array(len);
+    let maxA = 1e-6;
+    for (let i = 0; i < len; i++) {
+      const iv = src.I[s0 + i], qv = src.Q[s0 + i];
+      const m = Math.hypot(iv, qv);
+      amp[i] = m;
+      if (m > maxA) maxA = m;
+      phase[i] = Math.atan2(qv, iv);
+      if (i > 0) {
+        let dp = phase[i] - phase[i - 1];
+        while (dp > Math.PI) dp -= 2 * Math.PI;
+        while (dp < -Math.PI) dp += 2 * Math.PI;
+        freq[i] = dp / Math.PI;
+      }
+    }
+    return { amp, maxA, freq, phase };
+  }
+
+  function drawInspCursorOverlay(ctx, w, h, s0, len) {
+    if (!inspCursorOn || !inspIQ) return;
+    const total = inspIQ.I.length;
+    const aAbs = Math.min(inspCurStart, inspCurEnd) * total;
+    const bAbs = Math.max(inspCurStart, inspCurEnd) * total;
+    const xA = ((aAbs - s0) / len) * w;
+    const xB = ((bAbs - s0) / len) * w;
+    const syms = Math.max(1, Number(document.getElementById("inspSymbolsInput").value) || 16);
+    ctx.save();
+    if (xB > 0 && xA < w) {
+      ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
+      ctx.fillRect(Math.max(0, xA), 0, Math.min(w, xB) - Math.max(0, xA), h);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < syms && i <= 64; i++) {
+        const sx = xA + (i / syms) * (xB - xA);
+        if (sx >= 0 && sx <= w) { ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke(); }
+      }
+    }
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    if (xA >= 0 && xA <= w) { ctx.beginPath(); ctx.moveTo(xA, 0); ctx.lineTo(xA, h); ctx.stroke(); }
+    if (xB >= 0 && xB <= w) { ctx.beginPath(); ctx.moveTo(xB, 0); ctx.lineTo(xB, h); ctx.stroke(); }
+    ctx.restore();
+  }
+
+  function updateInspCursorMetrics() {
+    if (!inspIQ || !inspCursorOn) {
+      ["inspPeriodVal", "inspRateVal", "inspSymPeriodVal", "inspSymRateVal"].forEach(id => { document.getElementById(id).textContent = "--"; });
+      return;
+    }
+    const frac = Math.max(1e-5, Math.abs(inspCurEnd - inspCurStart));
+    const selSec = (frac * inspIQ.I.length) / inspIQ.fs;
+    const syms = Math.max(1, Number(document.getElementById("inspSymbolsInput").value) || 16);
+    const symSec = selSec / syms;
+    document.getElementById("inspPeriodVal").textContent = `${(selSec * 1000).toFixed(3)} ms`;
+    document.getElementById("inspRateVal").textContent = `${(1 / selSec).toFixed(1)} Hz`;
+    document.getElementById("inspSymPeriodVal").textContent = `${(symSec * 1e6).toFixed(1)} us`;
+    document.getElementById("inspSymRateVal").textContent = `${Math.round(1 / symSec)} Bd`;
+  }
+
+  let inspOffscreen = null;
+  function renderInspectorPlots() {
+    if (!inspIQ || !inspFilteredIQ) return;
+    const { s0, s1, len } = getInspWindowIndices();
+    if (len < 16) return;
+    const col = themeColors();
+    const specCanvas = document.getElementById("inspSpecCanvas");
+    if (specCanvas && specCanvas.offsetParent !== null) {
+      const { ctx, w, h } = prepCanvas(specCanvas);
+      ctx.clearRect(0, 0, w, h);
+      const N = inspFftSize;
+      const { w: hw, norm } = getHann(N);
+      const cols = Math.min(w, Math.max(48, Math.floor(len / Math.max(1, N >> 2))));
+      if (!inspOffscreen) inspOffscreen = document.createElement("canvas");
+      inspOffscreen.width = cols;
+      inspOffscreen.height = N;
+      const octx = inspOffscreen.getContext("2d");
+      const img = octx.createImageData(cols, N);
+      const re = new Float64Array(N), im = new Float64Array(N);
+      const half = N >> 1;
+      const pSpan = Math.max(4, inspPowMax - inspPowMin);
+      for (let x = 0; x < cols; x++) {
+        const base = s0 + Math.floor((x / cols) * Math.max(1, len - N));
+        for (let k = 0; k < N; k++) {
+          const idx = Math.min(inspIQ.I.length - 1, base + k);
+          re[k] = inspIQ.I[idx] * hw[k];
+          im[k] = inspIQ.Q[idx] * hw[k];
+        }
+        fft(re, im);
+        for (let k = 0; k < N; k++) {
+          const sk = (k + half) & (N - 1);
+          const mSq = (re[sk] * re[sk] + im[sk] * im[sk]) / (norm * N);
+          const db = 10 * Math.log10(Math.max(1e-14, mSq));
+          const [r, g, b] = heatColor((db - inspPowMin) / pSpan);
+          const y = N - 1 - k;
+          const p = (y * cols + x) * 4;
+          img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
+        }
+      }
+      octx.putImageData(img, 0, 0);
+      ctx.drawImage(inspOffscreen, 0, 0, w, h);
+
+      // Draw bandpass channel overlay
+      if (inspFilterOn) {
+        const cY = (0.5 - inspChOffFrac) * h;
+        const bwH = Math.max(6, inspChBwFrac * h);
+        ctx.fillStyle = "rgba(34, 197, 94, 0.16)";
+        ctx.fillRect(0, cY - bwH / 2, w, bwH);
+        ctx.strokeStyle = "#22c55e";
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(0, cY - bwH / 2, w, bwH);
+      }
+      drawInspCursorOverlay(ctx, w, h, s0, len);
+    }
+
+    const drv = computeInspDerived(inspFilteredIQ, s0, s1);
+    const drawTrace = (canvasId, drawFn) => {
+      const c = document.getElementById(canvasId);
+      if (!c || c.offsetParent === null) return;
+      const { ctx, w, h } = prepCanvas(c);
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = col.border; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+      drawFn(ctx, w, h);
+      drawInspCursorOverlay(ctx, w, h, s0, len);
+    };
+
+    const step = Math.max(1, Math.floor(len / 700));
+    drawTrace("inspAmpCanvas", (ctx, w, h) => {
+      ctx.strokeStyle = col.c1; ctx.lineWidth = 1.5; ctx.beginPath();
+      for (let i = 0; i < len; i += step) {
+        const x = (i / Math.max(1, len - 1)) * w;
+        const y = h - 8 - (drv.amp[i] / drv.maxA) * (h - 18);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const th = Number(document.getElementById("inspThreshSlider").value) / 100;
+      if (document.getElementById("inspSliceSource").value === "amp") {
+        const ty = h - 8 - th * (h - 18);
+        ctx.strokeStyle = col.c3; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke(); ctx.setLineDash([]);
+      }
+    });
+    drawTrace("inspFreqCanvas", (ctx, w, h) => {
+      ctx.strokeStyle = col.c2; ctx.lineWidth = 1.35; ctx.beginPath();
+      for (let i = 0; i < len; i += step) {
+        const x = (i / Math.max(1, len - 1)) * w;
+        const y = h / 2 - Math.max(-1, Math.min(1, drv.freq[i] * 2.2)) * (h * 0.42);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    });
+    drawTrace("inspPhaseCanvas", (ctx, w, h) => {
+      ctx.strokeStyle = col.c3; ctx.lineWidth = 1.2; ctx.beginPath();
+      for (let i = 0; i < len; i += step) {
+        const x = (i / Math.max(1, len - 1)) * w;
+        const y = h / 2 - (drv.phase[i] / Math.PI) * (h * 0.42);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    });
+    drawTrace("inspIqCanvas", (ctx, w, h) => {
+      let mx = 0.05;
+      for (let i = 0; i < len; i += step) mx = Math.max(mx, Math.abs(inspFilteredIQ.I[s0 + i]), Math.abs(inspFilteredIQ.Q[s0 + i]));
+      ctx.strokeStyle = col.c1; ctx.lineWidth = 1.2; ctx.beginPath();
+      for (let i = 0; i < len; i += step) { const x = (i / Math.max(1, len - 1)) * w, y = h / 2 - (inspFilteredIQ.I[s0 + i] / mx) * (h * 0.4); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.strokeStyle = col.c4; ctx.globalAlpha = 0.78; ctx.beginPath();
+      for (let i = 0; i < len; i += step) { const x = (i / Math.max(1, len - 1)) * w, y = h / 2 - (inspFilteredIQ.Q[s0 + i] / mx) * (h * 0.4); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+      ctx.stroke(); ctx.globalAlpha = 1;
+    });
+    updateInspCursorMetrics();
+  }
+
+  function extractInspectorSymbols() {
+    if (!inspFilteredIQ || !inspIQ) { toast("Load a signal into Inspector first"); return; }
+    const total = inspFilteredIQ.I.length;
+    const aIdx = Math.floor(Math.min(inspCurStart, inspCurEnd) * total);
+    const bIdx = Math.min(total, Math.ceil(Math.max(inspCurStart, inspCurEnd) * total));
+    const len = bIdx - aIdx;
+    if (len < 8) { toast("Widen selection cursors"); return; }
+    const syms = Math.max(1, Math.min(512, Number(document.getElementById("inspSymbolsInput").value) || 16));
+    const mode = document.getElementById("inspSliceSource").value;
+    const threshNorm = Number(document.getElementById("inspThreshSlider").value) / 100;
+    const drv = computeInspDerived(inspFilteredIQ, aIdx, bIdx);
+    const spb = len / syms;
+    let bits = "";
+    for (let s = 0; s < syms; s++) {
+      const p0 = Math.floor(s * spb), p1 = Math.max(p0 + 1, Math.min(len, Math.floor((s + 1) * spb)));
+      let sum = 0;
+      for (let i = p0; i < p1; i++) sum += mode === "amp" ? (drv.amp[i] / drv.maxA) : (drv.freq[i] * 2.2);
+      const avg = sum / (p1 - p0);
+      bits += mode === "amp" ? (avg >= threshNorm ? "1" : "0") : (avg >= (threshNorm - 0.5) * 1.4 ? "1" : "0");
+    }
+    inspExtractedBits = bits;
+    chainOverrideBits = bits;
+    document.getElementById("inspExtractedPreview").innerHTML = [...bits].map((b, i) => `<span class="bit ${b === "1" ? "bit-1" : "bit-0"}${i > 0 && i % 4 === 0 ? " bit-gap" : ""}">${b}</span>`).join("");
+    renderDecodingChain();
+    toast(`Extracted ${bits.length} symbols into Decoding Chain`);
+  }
+
+  async function readFileSliceToInspector(offsetSamples) {
+    if (!inspFileRef) return;
+    const maxS = 120000;
+    const safeOff = Math.max(0, Math.min(Math.max(0, inspFileRef.totalSamples - 256), Math.floor(offsetSamples)));
+    document.getElementById("inspSliceOffset").value = String(safeOff);
+    const bStart = safeOff * inspFileRef.bps;
+    const bEnd = Math.min(inspFileRef.file.size, bStart + maxS * inspFileRef.bps);
+    const buf = await inspFileRef.file.slice(bStart, bEnd).arrayBuffer();
+    const { I, Q } = decodeRawIQBuffer(buf, inspFileRef.fmt, maxS);
+    loadIQIntoInspector(I, Q, inspFileRef.fs, inspFileRef.fcHz, `${inspFileRef.file.name} @${safeOff.toLocaleString()}`, inspFileRef);
+  }
+
+  // ---- v4.0: URH-style Decoding Chain & Multi-Burst Bit Diff ----
+  function renderDecodingChain() {
+    const rawBits = chainOverrideBits || (currentEntry && currentEntry.analysis ? (currentEntry.analysis.decodedBits || "") : "");
+    document.querySelectorAll("[data-chain]").forEach(btn => {
+      btn.classList.toggle("is-on", chainOps.includes(btn.dataset.chain));
+    });
+    document.getElementById("chainSourceTag").textContent = chainOverrideBits ? "Source: Inspector Cursors" : "Source: Auto-Decoder";
+    if (!rawBits) {
+      document.getElementById("chainHexVal").textContent = "--";
+      document.getElementById("chainLenVal").textContent = "0 bits";
+      document.getElementById("chainAsciiVal").textContent = "--";
+      document.getElementById("chainErrVal").textContent = "0 errors";
+      document.getElementById("chainCrcVal").textContent = "--";
+      document.getElementById("chainOrderVal").textContent = chainOps.length ? chainOps.join(" -> ") : "Pass-through";
+      document.getElementById("chainBitsBox").textContent = "No bits available yet — decode a burst or slice symbols in Inspector.";
+      return;
+    }
+    const res = applyDecodingChain(rawBits, chainOps);
+    document.getElementById("chainHexVal").textContent = res.hex;
+    document.getElementById("chainLenVal").textContent = `${res.bits.length} bits (${res.byteCount} B)`;
+    document.getElementById("chainAsciiVal").textContent = res.ascii;
+    document.getElementById("chainErrVal").textContent = `${res.errors} Manchester error(s)`;
+    document.getElementById("chainCrcVal").textContent = `XOR 0x${res.xorSum.toString(16).toUpperCase().padStart(2, "0")} | CRC8 0x${res.crc8.toString(16).toUpperCase().padStart(2, "0")}`;
+    document.getElementById("chainOrderVal").textContent = res.applied.length ? res.applied.join(" -> ") : "Pass-through";
+    document.getElementById("chainBitsBox").innerHTML = [...res.bits].map((b, i) => `<span class="bit ${b === "1" ? "bit-1" : "bit-0"}${i > 0 && i % 4 === 0 ? " bit-gap" : ""}">${b}</span>`).join("");
+  }
+
+  function renderFieldLabels() {
+    const row = document.getElementById("fieldTagsRow");
+    if (!row) return;
+    row.innerHTML = fieldLabels.map((f, idx) => `<span class="field-tag">${esc(f.name)} [${f.start}-${f.end}] <button type="button" data-del-field="${idx}" class="text-link">x</button></span>`).join("");
+    row.querySelectorAll("[data-del-field]").forEach(b => b.addEventListener("click", () => {
+      fieldLabels.splice(Number(b.dataset.delField), 1);
+      try { localStorage.setItem(FIELDS_KEY, JSON.stringify(fieldLabels)); } catch (_) {}
+      renderFieldLabels(); renderDiffMatrix();
+    }));
+  }
+
+  function renderDiffMatrix() {
+    const wrap = document.getElementById("diffMatrixWrap");
+    if (!wrap) return;
+    if (!diffBursts.length) {
+      wrap.innerHTML = `<div class="card-sub" style="padding:6px 0;">Add 2 or more bursts (or click Load Recent) to compare bits side by side.</div>`;
+      return;
+    }
+    const maxLen = Math.min(96, Math.max(...diffBursts.map(b => b.bits.length)));
+    const changed = new Array(maxLen).fill(false);
+    if (diffBursts.length > 1) {
+      for (let i = 0; i < maxLen; i++) {
+        const ref = diffBursts[0].bits[i];
+        for (let r = 1; r < diffBursts.length; r++) {
+          if (diffBursts[r].bits[i] !== ref) { changed[i] = true; break; }
+        }
+      }
+    }
+    const chgCount = changed.filter(Boolean).length;
+    const hdr = `<div class="diff-row"><span class="diff-lbl mono fw-600">${diffBursts.length} bursts (${chgCount} diff)</span><span class="diff-bits">${Array.from({ length: maxLen }, (_, i) => `<span class="diff-bit${i > 0 && i % 4 === 0 ? " diff-gap" : ""}" style="color:var(--dim); font-size:9.5px;">${i % 4 === 0 ? i : ""}</span>`).join("")}</span></div>`;
+    const rows = diffBursts.map(b => `<div class="diff-row"><span class="diff-lbl" title="${esc(b.label)}">${esc(b.label)}</span><span class="diff-bits">${Array.from({ length: maxLen }, (_, i) => {
+      const ch = b.bits[i] || ".";
+      return `<span class="diff-bit ${changed[i] ? "diff-chg" : "diff-same"}${i > 0 && i % 4 === 0 ? " diff-gap" : ""}">${ch}</span>`;
+    }).join("")}</span></div>`).join("");
+    let fldInfo = "";
+    if (fieldLabels.length && diffBursts.length) {
+      fldInfo = `<div class="row" style="padding-top:6px; gap:8px;">` + fieldLabels.map(f => {
+        const s0 = diffBursts[0].bits.slice(f.start, f.end + 1);
+        return `<span class="pill">${esc(f.name)}: ${s0 || "--"}</span>`;
+      }).join("") + `</div>`;
+    }
+    wrap.innerHTML = hdr + rows + fldInfo;
+  }
+
+  function renderRxPanel() {
+    const badge = document.getElementById("rxPanelBadge");
+    if (!badge) return;
+    document.getElementById("rxPanelSource").value = document.getElementById("liveSourceSelect").value;
+    document.getElementById("rxPanelFreq").value = liveFreqMHz.toFixed(3);
+    if (liveRunning) {
+      badge.className = "badge badge-ok";
+      badge.textContent = liveSource === "demo" ? "Demo RX Active" : `${liveSource === "hackrf" ? "HackRF" : "RTL-SDR"} RX Live`;
+    } else {
+      badge.className = "badge badge-warn";
+      badge.textContent = "Idle";
+    }
+    const bufLen = liveRecI.reduce((s, a) => s + a.length, 0);
+    document.getElementById("rxPanelSummary").textContent = `RX Buffer: ${bufLen.toLocaleString()} samples | Sniffer frames: ${snifferLog.length} | Source: ${liveSource}`;
+  }
+
+  async function sendAuthorizedTestTx() {
+    const mode = document.getElementById("txModeSelect").value;
+    const freq = Number(document.getElementById("txFreqInput").value);
+    const hex = document.getElementById("txHexInput").value.trim().toUpperCase();
+    const pulseUs = Number(document.getElementById("txPulseInput").value) || 350;
+    const devHz = Number(document.getElementById("txDevInput").value) || 15000;
+    const repeats = Number(document.getElementById("txRepeatsInput").value) || 1;
+    const txGain = Number(document.getElementById("txGainInput").value) || 8;
+    const confirmed = document.getElementById("txConfirmCheck").checked;
+    const box = document.getElementById("txStatusBox");
+    if (!confirmed) { box.textContent = "TX Blocked: check the authorized own-device ISM test confirmation box first."; return; }
+    if (!location.protocol.startsWith("http")) { box.textContent = "TX Unavailable: launch rf_scope.py / RF-Scope.exe to use HackRF One."; return; }
+    box.textContent = `Synthesizing ${mode.toUpperCase()} test frame (${hex}) at ${freq.toFixed(3)} MHz...`;
+    try {
+      const r = await fetch("/api/tx-test-pattern", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ freq_mhz: freq, mode, pattern_hex: hex, pulse_us: pulseUs, dev_hz: devHz, repeats, tx_gain: txGain, confirmed: true, custom_bin: customSdrPaths.hackrf_bin || "" }),
+      });
+      const d = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+      if (!r.ok || !d.ok) {
+        box.textContent = `TX Error: ${d.error || "failed"}${d.hint ? " | Fix: " + d.hint : ""}`;
+        toast(`Test TX failed: ${d.error || "check log"}`);
+        return;
+      }
+      box.textContent = `TX Done: ${d.mode.toUpperCase()} ${d.pattern_hex} @ ${d.freq_mhz.toFixed(3)} MHz (${d.band}) | ${d.duration_ms} ms | ${d.tx_gain_db} dB (Amp OFF)`;
+      toast(`Sent synthetic ${d.mode.toUpperCase()} test frame (${d.duration_ms} ms)`);
+      renderRxPanel();
+    } catch (err) {
+      box.textContent = `TX Error: ${err.message}`;
+    }
   }
 
   function playSound(a) {
@@ -2713,7 +3646,7 @@ void loop() {
       downloadFile(`${base}_${fStr}.json`, JSON.stringify(currentEntry, null, 2), "application/json", true);
     } else if (kind === "current-txt") {
       const a = currentEntry.analysis;
-      const txt = [`RF Scope v3.0 — Sub-GHz Signal Report`, `Label: ${currentEntry.label}`, `Frequency: ${fmtFreq(a.measuredFcHz)} (offset ${Math.round(a.peakOffsetHz)} Hz)`, `Modulation: ${a.modFamily} / ${a.modType} (${a.confidence}% conf)`, `99% OBW: ${fmtBw(a.obwHz)} | -3dB: ${fmtBw(a.bw3Hz)} | -20dB: ${fmtBw(a.bw20Hz)}`, `SNR: ${a.snrDb.toFixed(1)} dB`, `Baud Rate: ${a.symbolRateBps || "Analog"} bps`, `Encoding: ${a.encodingLabel}`, `Hex: ${a.decodedHex || "--"}`, `Bits: ${a.decodedBits || "--"}`, `Notes: ${currentEntry.notes || "--"}`].join("\n");
+      const txt = [`RF Scope v4.0 — Sub-GHz Signal Report`, `Label: ${currentEntry.label}`, `Frequency: ${fmtFreq(a.measuredFcHz)} (offset ${Math.round(a.peakOffsetHz)} Hz)`, `Modulation: ${a.modFamily} / ${a.modType} (${a.confidence}% conf)`, `99% OBW: ${fmtBw(a.obwHz)} | -3dB: ${fmtBw(a.bw3Hz)} | -20dB: ${fmtBw(a.bw20Hz)}`, `SNR: ${a.snrDb.toFixed(1)} dB`, `Baud Rate: ${a.symbolRateBps || "Analog"} bps`, `Encoding: ${a.encodingLabel}`, `Hex: ${a.decodedHex || "--"}`, `Bits: ${a.decodedBits || "--"}`, `Notes: ${currentEntry.notes || "--"}`].join("\n");
       downloadFile(`${base}_${fStr}.txt`, txt, "text/plain;charset=utf-8", true);
     } else if (kind === "all-csv") {
       const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -2721,34 +3654,57 @@ void loop() {
       for (const e of historyList) { const a = e.analysis; lines.push([e.seq, e.timestamp, e.label, (a.measuredFcHz / 1e6).toFixed(4), `${a.modFamily} ${a.modType}`, (a.obwHz / 1000).toFixed(2), a.snrDb.toFixed(1), a.symbolRateBps || 0, a.decodedHex, a.decodedBits, e.notes].map(q).join(",")); }
       downloadFile(`rf_scope_history_${new Date().toISOString().slice(0, 10)}.csv`, lines.join("\n"), "text/csv;charset=utf-8", true);
     } else if (kind === "all-json") {
-      downloadFile(`rf_scope_backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: "RF Scope", version: 3, history: historyList }, null, 2), "application/json", true);
+      downloadFile(`rf_scope_backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: "RF Scope", version: 4, history: historyList }, null, 2), "application/json", true);
     }
   }
 
-  async function handleImportFile(file) {
-    if (!file) return;
-    const n = file.name.toLowerCase();
+  async function handleImportFiles(fileList, targetTab = "inspector") {
+    const files = [...(fileList || [])];
+    if (!files.length) return;
     let fcHz = (Number(document.getElementById("impFreqInput").value) || 433.92) * 1e6;
     let fs = Number(document.getElementById("impFsInput").value) || 250000;
-    const fm = file.name.match(/(\d+(?:\.\d+)?)\s*mhz/i); if (fm) { fcHz = Number(fm[1]) * 1e6; document.getElementById("impFreqInput").value = fm[1]; }
-    const sm = file.name.match(/(\d+(?:\.\d+)?)\s*(k|m)sps/i); if (sm) { fs = Number(sm[1]) * (sm[2].toLowerCase() === "m" ? 1e6 : 1e3); document.getElementById("impFsInput").value = fs; }
+
+    // Optional SigMF meta + data pairing
+    const metaFile = files.find(f => f.name.toLowerCase().endsWith(".sigmf-meta"));
+    let dataFile = files.find(f => f.name.toLowerCase().endsWith(".sigmf-data"));
+    let sigmfInfo = null;
+    if (metaFile) {
+      try {
+        const meta = JSON.parse(await metaFile.text());
+        const g = meta.global || {};
+        const cap0 = Array.isArray(meta.captures) && meta.captures[0] ? meta.captures[0] : {};
+        if (g["core:sample_rate"]) { fs = Number(g["core:sample_rate"]); document.getElementById("impFsInput").value = String(fs); }
+        if (cap0["core:frequency"]) { fcHz = Number(cap0["core:frequency"]); document.getElementById("impFreqInput").value = (fcHz / 1e6).toFixed(3); }
+        sigmfInfo = parseSigmfDatatype(g["core:datatype"]);
+      } catch (err) { toast(`Invalid SigMF meta: ${err.message}`); return; }
+      if (!dataFile) { toast("Select matching .sigmf-data together with .sigmf-meta"); return; }
+    }
+
+    const file = dataFile || files[0];
+    const n = file.name.toLowerCase();
+    const fm = file.name.match(/(\d+(?:\.\d+)?)\s*mhz/i); if (fm && !metaFile) { fcHz = Number(fm[1]) * 1e6; document.getElementById("impFreqInput").value = fm[1]; }
+    const sm = file.name.match(/(\d+(?:\.\d+)?)\s*(k|m)sps/i); if (sm && !metaFile) { fs = Number(sm[1]) * (sm[2].toLowerCase() === "m" ? 1e6 : 1e3); document.getElementById("impFsInput").value = fs; }
     try {
       if (n.endsWith(".json")) {
         const d = JSON.parse(await file.text());
         if (Array.isArray(d.history)) { historyList = [...d.history, ...historyList].slice(0, 80); currentEntry = historyList[0]; }
         else if (d.analysis) { historyList.unshift(d); currentEntry = d; }
-        saveHistory(); renderDecoderDetails(); renderHistory(); renderMcuPanel(); switchTab("decoder");
+        saveHistory(); renderDecoderDetails(); renderHistory(); renderMcuPanel(); renderDecodingChain(); switchTab("decoder");
       } else if (n.endsWith(".wav")) {
         const wv = decodeWAV(await file.arrayBuffer());
         recordCapture(wv.I, wv.Q, wv.fs, fcHz, file.name, `Imported WAV (${wv.fs} Hz)`, "file");
-        switchTab("decoder");
+        loadIQIntoInspector(wv.I, wv.Q, wv.fs, fcHz, file.name, null);
+        switchTab(targetTab);
       } else {
-        const buf = await file.arrayBuffer(); let I, Q;
-        if (n.endsWith(".cf32")) { const fl = new Float32Array(buf), c = Math.min(90000, fl.length >> 1); I = new Float32Array(c); Q = new Float32Array(c); for (let i = 0; i < c; i++) { I[i] = fl[i * 2]; Q[i] = fl[i * 2 + 1]; } }
-        else if (n.endsWith(".cs8")) { const s = new Int8Array(buf), c = Math.min(90000, s.length >> 1); I = new Float32Array(c); Q = new Float32Array(c); for (let i = 0; i < c; i++) { I[i] = s[i * 2] / 128; Q[i] = s[i * 2 + 1] / 128; } }
-        else { const u = new Uint8Array(buf), c = Math.min(90000, u.length >> 1); I = new Float32Array(c); Q = new Float32Array(c); for (let i = 0; i < c; i++) { I[i] = (u[i * 2] - 127.5) / 127.5; Q[i] = (u[i * 2 + 1] - 127.5) / 127.5; } }
-        recordCapture(I, Q, fs, fcHz, file.name, `Imported raw IQ (${file.size} bytes)`, "file");
-        switchTab("decoder");
+        const spec = sigmfInfo || formatFromFilename(file.name);
+        const totalSamples = Math.floor(file.size / spec.bps);
+        const maxS = 120000;
+        const sliceBuf = await file.slice(0, Math.min(file.size, maxS * spec.bps)).arrayBuffer();
+        const { I, Q } = decodeRawIQBuffer(sliceBuf, spec.fmt, maxS);
+        const fileRef = totalSamples > maxS ? { file, fmt: spec.fmt, bps: spec.bps, fs, fcHz, totalSamples } : null;
+        recordCapture(I, Q, fs, fcHz, file.name, `Imported ${spec.fmt.toUpperCase()} (${totalSamples.toLocaleString()} samples)`, "file");
+        loadIQIntoInspector(I, Q, fs, fcHz, file.name, fileRef);
+        switchTab(targetTab);
       }
     } catch (err) { toast(`Import failed: ${err.message}`); }
   }
@@ -2801,14 +3757,16 @@ void loop() {
     else document.documentElement.removeAttribute("data-theme");
     try { localStorage.setItem("rf_scope_theme", mode); } catch (_) {}
     document.getElementById("themeLabel").textContent = mode === "light" ? "Dark" : "Light";
-    renderLiveSpectrum(); renderLiveWaterfall(); renderDecoderPlots(); renderMcuPanel();
+    renderLiveSpectrum(); renderLiveWaterfall(); renderDecoderPlots(); renderInspectorPlots(); renderMcuPanel();
   }
 
   function switchTab(name) {
-    ["live", "decoder", "mcu", "history", "hardware"].forEach(t => document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== name));
+    ["live", "inspector", "decoder", "txrx", "mcu", "history", "hardware"].forEach(t => document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== name));
     document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-    if (name === "live") setTimeout(() => { renderLiveSpectrum(); renderLiveWaterfall(); }, 25);
-    if (name === "decoder") setTimeout(() => { renderDecoderDetails(); renderDecoderPlots(); }, 25);
+    if (name === "live") setTimeout(() => { renderLiveSpectrum(); renderLiveWaterfall(); renderSniffer(); }, 25);
+    if (name === "inspector") setTimeout(() => { if (!inspIQ && lastRawIQ) loadIQIntoInspector(lastRawIQ.I, lastRawIQ.Q, lastRawIQ.fs, lastRawIQ.fcHz, lastRawIQ.label); else renderInspectorPlots(); }, 25);
+    if (name === "decoder") setTimeout(() => { renderDecoderDetails(); renderDecoderPlots(); renderDecodingChain(); renderFieldLabels(); renderDiffMatrix(); }, 25);
+    if (name === "txrx") renderRxPanel();
     if (name === "mcu") renderMcuPanel();
     if (name === "history") renderHistory();
   }
@@ -2958,24 +3916,194 @@ void loop() {
     ["exportModalClose", "exportModalDone"].forEach(id => document.getElementById(id).addEventListener("click", () => document.getElementById("exportModal").classList.add("hidden")));
     document.getElementById("exportModalCopy").addEventListener("click", () => { const t = document.getElementById("exportModalText"); t.select(); navigator.clipboard?.writeText(t.value).catch(() => {}); toast("Copied to clipboard"); });
 
+    // v4.0: Live Waterfall Power Min/Max & Sniffer
+    document.getElementById("wfMinSlider").addEventListener("input", e => {
+      wfMinDb = Number(e.target.value);
+      if (wfMinDb >= wfMaxDb - 6) { wfMaxDb = Math.min(0, wfMinDb + 6); document.getElementById("wfMaxSlider").value = String(wfMaxDb); document.getElementById("wfMaxVal").textContent = String(wfMaxDb); }
+      document.getElementById("wfMinVal").textContent = String(wfMinDb);
+      renderLiveWaterfall();
+    });
+    document.getElementById("wfMaxSlider").addEventListener("input", e => {
+      wfMaxDb = Number(e.target.value);
+      if (wfMaxDb <= wfMinDb + 6) { wfMinDb = Math.max(-125, wfMaxDb - 6); document.getElementById("wfMinSlider").value = String(wfMinDb); document.getElementById("wfMinVal").textContent = String(wfMinDb); }
+      document.getElementById("wfMaxVal").textContent = String(wfMaxDb);
+      renderLiveWaterfall();
+    });
+    document.getElementById("snifferClearBtn").addEventListener("click", () => { snifferLog = []; renderSniffer(); renderRxPanel(); });
+
+    // v4.0: Spectrogram Inspector (Inspectrum-style)
+    document.getElementById("inspLoadActiveBtn").addEventListener("click", () => {
+      if (!lastRawIQ) { toast("No active burst loaded yet"); return; }
+      loadIQIntoInspector(lastRawIQ.I, lastRawIQ.Q, lastRawIQ.fs, lastRawIQ.fcHz, lastRawIQ.label);
+    });
+    document.getElementById("inspLoadLiveBtn").addEventListener("click", () => {
+      if (!liveRecI.length) { toast("Start stream first to buffer live IQ"); return; }
+      const { I, Q } = getFlatLiveIQ();
+      loadIQIntoInspector(I, Q, liveRate, liveFreqMHz * 1e6, `Live Buffer (${liveFreqMHz.toFixed(3)} MHz)`);
+    });
+    document.getElementById("inspFileInput").addEventListener("change", e => { handleImportFiles(e.target.files, "inspector"); e.target.value = ""; });
+    document.getElementById("inspSliceReadBtn").addEventListener("click", () => readFileSliceToInspector(Number(document.getElementById("inspSliceOffset").value) || 0));
+    document.getElementById("inspFftSelect").addEventListener("change", e => { inspFftSize = Number(e.target.value) || 256; renderInspectorPlots(); });
+    document.getElementById("inspPowMinSlider").addEventListener("input", e => { inspPowMin = Number(e.target.value); document.getElementById("inspPowMinVal").textContent = `${inspPowMin} dB`; renderInspectorPlots(); });
+    document.getElementById("inspPowMaxSlider").addEventListener("input", e => { inspPowMax = Number(e.target.value); document.getElementById("inspPowMaxVal").textContent = `${inspPowMax} dB`; renderInspectorPlots(); });
+    document.getElementById("inspZoomSlider").addEventListener("input", e => { inspZoom = Number(e.target.value); document.getElementById("inspZoomVal").textContent = `${inspZoom.toFixed(1)}x`; renderInspectorPlots(); });
+    document.getElementById("inspPanSlider").addEventListener("input", e => { inspPan = Number(e.target.value); renderInspectorPlots(); });
+    document.getElementById("inspFilterEnable").addEventListener("change", e => { inspFilterOn = Boolean(e.target.checked); updateInspFiltered(); renderInspectorPlots(); });
+    document.getElementById("inspChOffSlider").addEventListener("input", e => {
+      inspChOffFrac = Number(e.target.value) / 100;
+      const khz = inspIQ ? (inspChOffFrac * inspIQ.fs / 1000) : 0;
+      document.getElementById("inspChOffVal").textContent = `${khz.toFixed(1)} kHz`;
+      updateInspFiltered(); renderInspectorPlots();
+    });
+    document.getElementById("inspChBwSlider").addEventListener("input", e => {
+      inspChBwFrac = Number(e.target.value) / 100;
+      const khz = inspIQ ? (inspChBwFrac * inspIQ.fs / 1000) : 0;
+      document.getElementById("inspChBwVal").textContent = `${khz.toFixed(1)} kHz`;
+      updateInspFiltered(); renderInspectorPlots();
+    });
+    document.getElementById("inspCursorEnable").addEventListener("change", e => { inspCursorOn = Boolean(e.target.checked); renderInspectorPlots(); });
+    document.getElementById("inspSymbolsInput").addEventListener("input", () => renderInspectorPlots());
+    document.getElementById("inspSliceSource").addEventListener("change", () => renderInspectorPlots());
+    document.getElementById("inspThreshSlider").addEventListener("input", () => renderInspectorPlots());
+    document.getElementById("inspExtractBitsBtn").addEventListener("click", extractInspectorSymbols);
+    document.getElementById("inspSendToDecoderBtn").addEventListener("click", () => {
+      if (!inspFilteredIQ) { toast("Load a signal first"); return; }
+      recordCapture(inspFilteredIQ.I, inspFilteredIQ.Q, inspFilteredIQ.fs, inspFilteredIQ.fcHz, `${inspIQ.label} (Filtered)`, inspFilterOn ? "Bandpass-filtered slice from Inspector" : "Slice from Inspector", "file");
+      switchTab("decoder");
+    });
+    document.getElementById("inspExportSliceWavBtn").addEventListener("click", () => {
+      if (!inspFilteredIQ) { toast("Load a signal first"); return; }
+      const total = inspFilteredIQ.I.length;
+      const a = Math.floor(Math.min(inspCurStart, inspCurEnd) * total), b = Math.min(total, Math.ceil(Math.max(inspCurStart, inspCurEnd) * total));
+      downloadFile(`rf_slice_${(inspFilteredIQ.fcHz / 1e6).toFixed(3)}MHz.wav`, encodeStereoWAV(inspFilteredIQ.I.slice(a, b), inspFilteredIQ.Q.slice(a, b), inspFilteredIQ.fs), "audio/wav");
+    });
+    document.getElementById("inspExportSliceCu8Btn").addEventListener("click", () => {
+      if (!inspFilteredIQ) { toast("Load a signal first"); return; }
+      const total = inspFilteredIQ.I.length;
+      const a = Math.floor(Math.min(inspCurStart, inspCurEnd) * total), b = Math.min(total, Math.ceil(Math.max(inspCurStart, inspCurEnd) * total));
+      downloadFile(`rf_slice_${(inspFilteredIQ.fcHz / 1e6).toFixed(3)}MHz.cu8`, encodeCU8(inspFilteredIQ.I.slice(a, b), inspFilteredIQ.Q.slice(a, b)), "application/octet-stream");
+    });
+
+    // Interactive dragging on Inspector spectrogram (symbol cursors + bandpass channel center)
+    const inspSc = document.getElementById("inspSpecCanvas");
+    inspSc.addEventListener("mousedown", ev => {
+      if (!inspIQ) return;
+      const r = inspSc.getBoundingClientRect();
+      const fx = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+      const fy = Math.max(0, Math.min(1, (ev.clientY - r.top) / Math.max(1, r.height)));
+      const { s0, len } = getInspWindowIndices();
+      const absFrac = (s0 + fx * len) / inspIQ.I.length;
+      if (inspCursorOn && Math.abs(absFrac - inspCurStart) < 0.03 * (1 / inspZoom)) { inspDragMode = "curA"; return; }
+      if (inspCursorOn && Math.abs(absFrac - inspCurEnd) < 0.03 * (1 / inspZoom)) { inspDragMode = "curB"; return; }
+      if (inspFilterOn && Math.abs((0.5 - inspChOffFrac) - fy) < Math.max(0.06, inspChBwFrac / 2)) { inspDragMode = "band"; return; }
+      if (inspCursorOn) { inspCurStart = absFrac; inspCurEnd = absFrac; inspDragMode = "curB"; renderInspectorPlots(); }
+    });
+    window.addEventListener("mousemove", ev => {
+      if (!inspDragMode || !inspIQ) return;
+      const r = inspSc.getBoundingClientRect();
+      const fx = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+      const fy = Math.max(0, Math.min(1, (ev.clientY - r.top) / Math.max(1, r.height)));
+      const { s0, len } = getInspWindowIndices();
+      const absFrac = Math.max(0, Math.min(1, (s0 + fx * len) / inspIQ.I.length));
+      if (inspDragMode === "curA") inspCurStart = absFrac;
+      else if (inspDragMode === "curB") inspCurEnd = absFrac;
+      else if (inspDragMode === "band") {
+        inspChOffFrac = Math.max(-0.45, Math.min(0.45, 0.5 - fy));
+        document.getElementById("inspChOffSlider").value = String(Math.round(inspChOffFrac * 1000) / 10);
+        document.getElementById("inspChOffVal").textContent = `${(inspChOffFrac * inspIQ.fs / 1000).toFixed(1)} kHz`;
+        updateInspFiltered();
+      }
+      renderInspectorPlots();
+    });
+    window.addEventListener("mouseup", () => { inspDragMode = ""; });
+
+    // v4.0: Decoding Chain (URH-style)
+    document.querySelectorAll("[data-chain]").forEach(btn => btn.addEventListener("click", () => {
+      const op = btn.dataset.chain;
+      const idx = chainOps.indexOf(op);
+      if (idx >= 0) chainOps.splice(idx, 1);
+      else chainOps.push(op);
+      renderDecodingChain();
+    }));
+    document.getElementById("chainResetBtn").addEventListener("click", () => { chainOps = []; chainOverrideBits = ""; renderDecodingChain(); });
+    document.getElementById("chainCopyHexBtn").addEventListener("click", () => {
+      const txt = `${document.getElementById("chainHexVal").textContent} | ${document.getElementById("chainAsciiVal").textContent}`;
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      toast("Copied decoding chain output");
+    });
+
+    // v4.0: Multi-Burst Bit Diff & Field Labels
+    document.getElementById("diffAddActiveBtn").addEventListener("click", () => {
+      const bits = chainOverrideBits || (currentEntry?.analysis?.decodedBits || "");
+      if (!bits) { toast("Active burst has no recovered bits"); return; }
+      const lbl = `${currentEntry?.label?.slice(0, 18) || "Burst"} #${diffBursts.length + 1}`;
+      diffBursts.push({ id: String(Date.now()), label: lbl, bits });
+      if (diffBursts.length > 8) diffBursts.shift();
+      renderDiffMatrix();
+    });
+    document.getElementById("diffLoadRecentBtn").addEventListener("click", () => {
+      diffBursts = historyList.filter(h => h.analysis && h.analysis.decodedBits).slice(0, 6).map(h => ({ id: h.id, label: `#${h.seq} ${h.label.slice(0, 14)}`, bits: h.analysis.decodedBits }));
+      renderDiffMatrix();
+    });
+    document.getElementById("diffClearBtn").addEventListener("click", () => { diffBursts = []; renderDiffMatrix(); });
+    document.getElementById("fieldAddBtn").addEventListener("click", () => {
+      const name = document.getElementById("fieldNameInput").value.trim() || "Field";
+      const start = Math.max(0, Number(document.getElementById("fieldStartInput").value) || 0);
+      const end = Math.max(start, Number(document.getElementById("fieldEndInput").value) || start);
+      fieldLabels.push({ name: name.slice(0, 18), start, end });
+      try { localStorage.setItem(FIELDS_KEY, JSON.stringify(fieldLabels)); } catch (_) {}
+      document.getElementById("fieldNameInput").value = "";
+      renderFieldLabels(); renderDiffMatrix();
+    });
+
+    // v4.0: Separate RX / Authorized Bench Test TX panel
+    document.getElementById("rxPanelSource").addEventListener("change", e => {
+      document.getElementById("liveSourceSelect").value = e.target.value;
+      handleSourceChange(e.target.value).then(() => renderRxPanel());
+    });
+    document.getElementById("rxPanelFreq").addEventListener("change", e => {
+      const v = Math.max(300, Math.min(928, Number(e.target.value) || 433.92));
+      liveFreqMHz = v;
+      document.getElementById("liveFreqInput").value = v.toFixed(3);
+      if (liveRunning && liveSource !== "demo") startLiveStream();
+      renderRxPanel();
+    });
+    document.getElementById("rxPanelStartBtn").addEventListener("click", () => startLiveStream().then(() => renderRxPanel()));
+    document.getElementById("rxPanelStopBtn").addEventListener("click", () => { stopLiveStream(); renderRxPanel(); });
+    document.getElementById("rxPanelSaveWavBtn").addEventListener("click", () => document.getElementById("liveSaveWavBtn").click());
+    document.getElementById("rxPanelSaveCu8Btn").addEventListener("click", () => document.getElementById("liveSaveCu8Btn").click());
+    document.getElementById("rxPanelOpenInspBtn").addEventListener("click", () => {
+      if (liveRecI.length) { const { I, Q } = getFlatLiveIQ(); loadIQIntoInspector(I, Q, liveRate, liveFreqMHz * 1e6, `Live Buffer (${liveFreqMHz.toFixed(3)} MHz)`); }
+      switchTab("inspector");
+    });
+    document.getElementById("rxPanelOpenLiveBtn").addEventListener("click", () => switchTab("live"));
+    document.querySelectorAll("[data-txfreq]").forEach(b => b.addEventListener("click", () => { document.getElementById("txFreqInput").value = b.dataset.txfreq; }));
+    document.getElementById("txSendHackrfBtn").addEventListener("click", sendAuthorizedTestTx);
+    document.getElementById("txSyncMcuBtn").addEventListener("click", () => {
+      mcuCustomFreqMHz = Number(document.getElementById("txFreqInput").value) || 433.92;
+      mcuCustomHex = document.getElementById("txHexInput").value.trim().toUpperCase() || "5A9C31";
+      renderMcuPanel(); switchTab("mcu");
+    });
+
     // Hardware & Imports
-    document.getElementById("topFileInput").addEventListener("change", e => { handleImportFile(e.target.files[0]); e.target.value = ""; });
+    document.getElementById("topFileInput").addEventListener("change", e => { handleImportFiles(e.target.files, "inspector"); e.target.value = ""; });
     const dz = document.getElementById("dropZone"), di = document.getElementById("dropFileInput");
     dz.addEventListener("click", () => di.click());
-    di.addEventListener("change", e => { handleImportFile(e.target.files[0]); e.target.value = ""; });
+    di.addEventListener("change", e => { handleImportFiles(e.target.files, "inspector"); e.target.value = ""; });
     dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("drag"); });
     dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
-    dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("drag"); handleImportFile(e.dataTransfer.files[0]); });
+    dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("drag"); handleImportFiles(e.dataTransfer.files, "inspector"); });
     document.getElementById("bridgeRefreshBtn").addEventListener("click", probeDesktopBridge);
     document.getElementById("bridgeCaptureBtn").addEventListener("click", async () => {
       const f = Number(document.getElementById("bridgeFreq").value) || 433.92, rt = Number(document.getElementById("bridgeRate").value) || 250000, sec = Number(document.getElementById("bridgeSec").value) || 0.6;
       try {
         const r = await fetch("/api/capture-rtlsdr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ freq_mhz: f, sample_rate: rt, duration_sec: sec, custom_bin: customSdrPaths.rtl_sdr_bin || "" }) });
         if (!r.ok) { const e = await r.json().catch(() => ({ error: r.statusText })); toast(`RTL-SDR: ${e.error}${e.hint ? " — " + e.hint : ""}`); return; }
-        const u = new Uint8Array(await r.arrayBuffer()), c = Math.min(90000, u.length >> 1), I = new Float32Array(c), Q = new Float32Array(c);
-        for (let i = 0; i < c; i++) { I[i] = (u[i * 2] - 127.5) / 127.5; Q[i] = (u[i * 2 + 1] - 127.5) / 127.5; }
-        recordCapture(I, Q, rt, f * 1e6, r.headers.get("X-Capture-Filename") || `rtlsdr_${f.toFixed(3)}MHz.cu8`, "Live RTL-SDR burst capture", "live-sdr");
-        switchTab("decoder");
+        const { I, Q } = decodeRawIQBuffer(await r.arrayBuffer(), "cu8", 120000);
+        const name = r.headers.get("X-Capture-Filename") || `rtlsdr_${f.toFixed(3)}MHz.cu8`;
+        recordCapture(I, Q, rt, f * 1e6, name, "Live RTL-SDR burst capture", "live-sdr");
+        loadIQIntoInspector(I, Q, rt, f * 1e6, name, null);
+        switchTab("inspector");
       } catch (err) { toast(`Bridge error: ${err.message}`); }
     });
     document.getElementById("bridgeCaptureHackrfBtn").addEventListener("click", async () => {
@@ -2986,10 +4114,11 @@ void loop() {
         const r = await fetch("/api/capture-hackrf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ freq_mhz: f, sample_rate: rt, duration_sec: sec, gain: liveGain, vga_gain: liveVgaGain, amp_enable: liveAmpEnable, custom_bin: customSdrPaths.hackrf_bin || "" }) });
         if (!r.ok) { const e = await r.json().catch(() => ({ error: r.statusText })); toast(`HackRF: ${e.error}${e.hint ? " — " + e.hint : ""}`); return; }
         const actualRate = Number(r.headers.get("X-Capture-Rate")) || rt;
-        const s = new Int8Array(await r.arrayBuffer()), c = Math.min(90000, s.length >> 1), I = new Float32Array(c), Q = new Float32Array(c);
-        for (let i = 0; i < c; i++) { I[i] = s[i * 2] / 128; Q[i] = s[i * 2 + 1] / 128; }
-        recordCapture(I, Q, actualRate, f * 1e6, r.headers.get("X-Capture-Filename") || `hackrf_${f.toFixed(3)}MHz.cs8`, "Live HackRF One burst capture", "live-sdr");
-        switchTab("decoder");
+        const { I, Q } = decodeRawIQBuffer(await r.arrayBuffer(), "cs8", 120000);
+        const name = r.headers.get("X-Capture-Filename") || `hackrf_${f.toFixed(3)}MHz.cs8`;
+        recordCapture(I, Q, actualRate, f * 1e6, name, "Live HackRF One burst capture", "live-sdr");
+        loadIQIntoInspector(I, Q, actualRate, f * 1e6, name, null);
+        switchTab("inspector");
       } catch (err) { toast(`Bridge error: ${err.message}`); }
     });
     document.getElementById("downloadBridgeBtn").addEventListener("click", async () => {
@@ -3001,7 +4130,7 @@ void loop() {
       }
       downloadFile("sdr_bridge.py", "#!/usr/bin/env python3\nimport argparse, subprocess, time\np = argparse.ArgumentParser()\np.add_argument('--source', choices=['rtl_sdr','hackrf'], default='rtl_sdr')\np.add_argument('--freq', type=float, default=433.92)\np.add_argument('--rate', type=int, default=250000)\np.add_argument('--sec', type=float, default=1.0)\na = p.parse_args()\nif a.source == 'hackrf':\n  rt = max(2000000, a.rate)\n  out = f'hackrf_{a.freq:.3f}MHz_{int(rt/1e6)}MSps_{int(time.time())}.cs8'\n  subprocess.run(['hackrf_transfer','-f',str(int(a.freq*1e6)),'-s',str(rt),'-a','0','-l','16','-g','20','-n',str(int(rt*a.sec)),'-r',out], check=True)\nelse:\n  out = f'rtlsdr_{a.freq:.3f}MHz_{int(a.rate/1000)}kSps_{int(time.time())}.cu8'\n  subprocess.run(['rtl_sdr','-f',str(int(a.freq*1e6)),'-s',str(a.rate),'-n',str(int(a.rate*a.sec)),out], check=True)\nprint('Saved:', out)\n", "text/x-python", true);
     });
-    window.addEventListener("resize", () => { clearTimeout(window.__rz); window.__rz = setTimeout(() => { renderLiveSpectrum(); renderLiveWaterfall(); renderDecoderPlots(); }, 80); });
+    window.addEventListener("resize", () => { clearTimeout(window.__rz); window.__rz = setTimeout(() => { renderLiveSpectrum(); renderLiveWaterfall(); renderDecoderPlots(); renderInspectorPlots(); }, 80); });
   }
 
   // Boot cleanly
@@ -3014,15 +4143,20 @@ void loop() {
     currentEntry = historyList[0];
     renderDecoderDetails();
     renderHistory();
+    renderDecodingChain();
+    renderFieldLabels();
+    renderDiffMatrix();
   } else {
     const s = synthesizeIQ(DEVICES[0]);
     recordCapture(s.I, s.Q, s.fs, s.fcHz, DEVICES[0].label, DEVICES[0].note, "sim", { intendedDesc: s.intendedDesc }, true);
   }
-  // Seed demo stream with one crisp Doorbell 433.92 MHz burst so Live Spectrum opens alive!
   const initSynth = synthesizeIQ(DEVICES[0]);
+  loadIQIntoInspector(initSynth.I, initSynth.Q, initSynth.fs, initSynth.fcHz, DEVICES[0].label, null);
   demoQueueIQ = initSynth; demoQueueMeta = { label: DEVICES[0].label, note: DEVICES[0].note }; demoQueuePos = 0;
   startLiveStream();
   renderMcuPanel();
+  renderSniffer();
+  renderRxPanel();
 })();
 </script>
 </body>

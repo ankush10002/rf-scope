@@ -266,6 +266,66 @@ sys.stdout.write("hackrf_info version: git-test\\nFound HackRF\\nSerial number: 
         self.assertTrue(res["devices"]["hackrf"]["device_detected"])
         self.assertIn("2024.02.1", res["devices"]["hackrf"]["detail"])
 
+    def test_ism_tx_guards_and_mock_hackrf_tx(self) -> None:
+        # Helpers
+        self.assertIsNotNone(rf_scope.get_ism_tx_band(433.92))
+        self.assertIsNotNone(rf_scope.get_ism_tx_band(865.06))
+        self.assertIsNone(rf_scope.get_ism_tx_band(315.0))
+        self.assertIsNone(rf_scope.get_ism_tx_band(446.0))
+        raw_cw, cw_meta = rf_scope.synthesize_ism_test_cs8("cw", "5A9C", repeats=2)
+        self.assertEqual(len(raw_cw) % 2, 0)
+        self.assertLessEqual(cw_meta["duration_ms"], 500.0)
+        raw_fsk, _ = rf_scope.synthesize_ism_test_cs8("2fsk", "5A9C31", pulse_us=300, dev_hz=20000, repeats=1)
+        self.assertGreater(len(raw_fsk), 1000)
+
+        # Reject raw replay payload
+        code, res = self._post_json("/api/tx-test-pattern", {"iq_b64": "AAAA", "confirmed": True, "freq_mhz": 433.92})
+        self.assertEqual(code, 400)
+        self.assertIn("replay is disabled", res["error"].lower())
+
+        # Reject missing confirmation
+        code, _ = self._post_json("/api/tx-test-pattern", {"freq_mhz": 433.92, "mode": "ook", "pattern_hex": "5A9C31"})
+        self.assertEqual(code, 400)
+
+        # Reject non-ISM frequency
+        code, res = self._post_json("/api/tx-test-pattern", {"freq_mhz": 121.5, "mode": "cw", "confirmed": True})
+        self.assertEqual(code, 400)
+        self.assertIn("outside allowed", res["error"].lower())
+
+        # Succeed with mock hackrf_transfer and verify -a 0 and capped -x gain
+        tx_log = self.cap_dir / "tx_args.json"
+        mock_code = f"""
+import json, pathlib, sys
+argv = sys.argv[1:]
+p = argv[argv.index("-t") + 1]
+sz = pathlib.Path(p).stat().st_size
+open({str(tx_log)!r}, "w").write(json.dumps({{"argv": argv, "size": sz}}))
+"""
+        mock_bin = _make_mock_exe(self.cap_dir, "hackrf_transfer_tx", mock_code)
+        code, res = self._post_json(
+            "/api/tx-test-pattern",
+            {
+                "freq_mhz": 433.92,
+                "mode": "ook",
+                "pattern_hex": "5A9C31",
+                "pulse_us": 350,
+                "repeats": 1,
+                "tx_gain": 99,  # must clamp to 24
+                "confirmed": True,
+                "custom_bin": str(mock_bin),
+            },
+        )
+        self.assertEqual(code, 200, res)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["tx_gain_db"], 24)
+        self.assertFalse(res["amp_enabled"])
+        logged = json.loads(tx_log.read_text(encoding="utf-8"))
+        self.assertGreater(logged["size"], 2000)
+        self.assertEqual(logged["argv"][logged["argv"].index("-a") + 1], "0")
+        self.assertEqual(logged["argv"][logged["argv"].index("-x") + 1], "24")
+        # Temp file must be deleted after transmission
+        self.assertFalse(Path(logged["argv"][logged["argv"].index("-t") + 1]).exists())
+
     def test_save_binary_and_text_sanitized(self) -> None:
         raw = base64.b64encode(b"RIFFdemo").decode("ascii")
         code, data = self._post_json("/api/save-binary", {"filename": "../../test_iq.wav", "data_b64": raw})

@@ -18,6 +18,7 @@ import argparse
 import base64
 import http.server
 import json
+import math
 import mimetypes
 import os
 import platform
@@ -26,6 +27,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -34,9 +36,17 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs
 
-__version__ = "3.0.1"
+__version__ = "4.0.0"
 
 HACKRF_RATES = (2_000_000, 4_000_000, 8_000_000, 10_000_000, 12_500_000, 16_000_000, 20_000_000)
+
+# Standard low-power Sub-GHz ISM bench bands allowed for synthetic test TX.
+ISM_TX_BANDS = (
+    ("433 MHz ISM (EU / India SRD)", 433.050, 434.790),
+    ("865 MHz ISM (India)", 865.000, 867.000),
+    ("868 MHz ISM (EU)", 868.000, 868.600),
+    ("915 MHz ISM (US / AU)", 902.000, 928.000),
+)
 
 _ENV_BIN_MAP = {
     "rtl_sdr": "RTL_SDR_BIN",
@@ -46,6 +56,109 @@ _ENV_BIN_MAP = {
     "rtl_433": "RTL_433_BIN",
     "arduino-cli": "ARDUINO_CLI_BIN",
 }
+
+
+def get_ism_tx_band(freq_mhz: float) -> Optional[str]:
+    """Return band label if freq_mhz lies inside an authorized low-power ISM TX band."""
+    for label, lo, hi in ISM_TX_BANDS:
+        if lo <= freq_mhz <= hi:
+            return label
+    return None
+
+
+def synthesize_ism_test_cs8(
+    mode: str,
+    pattern_hex: str,
+    pulse_us: int = 350,
+    dev_hz: int = 15_000,
+    repeats: int = 1,
+    sample_rate: int = 2_000_000,
+) -> tuple[bytes, dict]:
+    """Generate a bounded synthetic cs8 baseband test waveform (never replays captured IQ)."""
+    mode_norm = mode.strip().lower()
+    if mode_norm not in ("cw", "ook", "2fsk"):
+        raise ValueError("Unsupported test TX mode. Use cw, ook, or 2fsk.")
+
+    clean_hex = pattern_hex.strip().upper()
+    if not re.fullmatch(r"[0-9A-F]{2,16}", clean_hex):
+        raise ValueError("Test pattern hex must be 2 to 16 hexadecimal characters (0-9, A-F).")
+    if len(clean_hex) % 2 != 0:
+        clean_hex = "0" + clean_hex
+
+    sr = 2_000_000 if sample_rate != 2_000_000 else sample_rate
+    pulse_us = max(200, min(5000, int(pulse_us)))
+    dev_hz = max(2000, min(50_000, int(dev_hz)))
+    repeats = max(1, min(3, int(repeats)))
+    max_samples = 1_000_000  # hard cap: 0.50 s max duration at 2 MS/s
+
+    out = bytearray()
+    amp = 96.0  # conservative headroom below full-scale int8 (127)
+
+    if mode_norm == "cw":
+        # Quiet 10 ms lead-in, bounded 80 ms CW tone at +10 kHz offset, 10 ms tail.
+        lead_s = int(sr * 0.01)
+        tone_s = min(int(sr * 0.08 * repeats), max_samples - 2 * lead_s)
+        out.extend(b"\x00\x00" * lead_s)
+        phase = 0.0
+        dphi = 2.0 * math.pi * 10_000.0 / sr
+        for _ in range(tone_s):
+            out.append(int(round(amp * math.cos(phase))) & 0xFF)
+            out.append(int(round(amp * math.sin(phase))) & 0xFF)
+            phase += dphi
+        out.extend(b"\x00\x00" * lead_s)
+    else:
+        bits = "".join(f"{int(ch, 16):04b}" for ch in clean_hex)
+        # Preamble (8 alternating bits) + sync gap + payload bits
+        frame_bits = "10101010" + bits
+        spb = max(100, int(sr * (pulse_us / 1_000_000.0)))
+        gap = max(2000, spb * 6)
+        phase = 0.0
+
+        def _append_silence(n: int) -> None:
+            rem = max(0, min(n, max_samples - (len(out) >> 1)))
+            if rem:
+                out.extend(b"\x00\x00" * rem)
+
+        def _append_tone(n: int, freq_off_hz: float) -> None:
+            nonlocal phase
+            rem = max(0, min(n, max_samples - (len(out) >> 1)))
+            dphi = 2.0 * math.pi * freq_off_hz / sr
+            for _ in range(rem):
+                out.append(int(round(amp * math.cos(phase))) & 0xFF)
+                out.append(int(round(amp * math.sin(phase))) & 0xFF)
+                phase += dphi
+
+        _append_silence(int(sr * 0.005))
+        for _ in range(repeats):
+            if mode_norm == "ook":
+                for b in frame_bits:
+                    if b == "1":
+                        _append_tone(spb * 3, 5000.0)
+                        _append_silence(spb)
+                    else:
+                        _append_tone(spb, 5000.0)
+                        _append_silence(spb * 3)
+                    if (len(out) >> 1) >= max_samples:
+                        break
+            else:  # 2fsk
+                for b in frame_bits:
+                    _append_tone(spb * 2, float(dev_hz) if b == "1" else -float(dev_hz))
+                    if (len(out) >> 1) >= max_samples:
+                        break
+            _append_silence(gap)
+            if (len(out) >> 1) >= max_samples:
+                break
+
+    samples = len(out) >> 1
+    meta = {
+        "mode": mode_norm,
+        "pattern_hex": clean_hex,
+        "sample_rate": sr,
+        "samples": samples,
+        "duration_ms": round(samples * 1000.0 / sr, 1),
+        "repeats": repeats,
+    }
+    return bytes(out), meta
 
 
 def get_resource_dir() -> Path:
@@ -1238,6 +1351,129 @@ def make_handler(web_dir: Path, captures_dir: Path, streamer: LiveSDRStreamer):
                 self.send_header("X-Capture-Rate", str(rate))
                 self.end_headers()
                 self.wfile.write(raw)
+                return
+
+            if route == "/api/tx-test-pattern":
+                if any(k in body for k in ("iq_b64", "raw_iq", "data_b64", "file", "replay_file")):
+                    self._send_json(
+                        400,
+                        {
+                            "ok": False,
+                            "error": "Raw IQ replay is disabled. Only synthetic user-defined ISM test patterns are supported.",
+                        },
+                    )
+                    return
+
+                if not bool(body.get("confirmed", False)):
+                    self._send_json(
+                        400,
+                        {"ok": False, "error": "Confirm authorized own-device ISM bench test before transmitting."},
+                    )
+                    return
+
+                try:
+                    freq_mhz = float(body.get("freq_mhz", 433.92))
+                    mode = str(body.get("mode", "ook")).strip().lower()
+                    pattern_hex = str(body.get("pattern_hex", "5A9C31")).strip()
+                    pulse_us = int(body.get("pulse_us", 350))
+                    dev_hz = int(body.get("dev_hz", 15000))
+                    repeats = int(body.get("repeats", 1))
+                    tx_gain = max(0, min(24, int(body.get("tx_gain", 8))))
+                    custom_bin = str(body.get("custom_bin") or body.get("hackrf_bin") or "").strip()
+                except (TypeError, ValueError):
+                    self._send_json(400, {"ok": False, "error": "Invalid numeric TX test parameters."})
+                    return
+
+                band_label = get_ism_tx_band(freq_mhz)
+                if not band_label:
+                    allowed = ", ".join(f"{lo:.2f}-{hi:.2f}" for _, lo, hi in ISM_TX_BANDS)
+                    self._send_json(
+                        400,
+                        {
+                            "ok": False,
+                            "error": f"Frequency {freq_mhz:.3f} MHz is outside allowed ISM test TX bands ({allowed} MHz).",
+                        },
+                    )
+                    return
+
+                try:
+                    iq_bytes, meta = synthesize_ism_test_cs8(
+                        mode=mode,
+                        pattern_hex=pattern_hex,
+                        pulse_us=pulse_us,
+                        dev_hz=dev_hz,
+                        repeats=repeats,
+                        sample_rate=2_000_000,
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+
+                hr_bin = find_sdr_tool("hackrf_transfer", custom_bin)
+                if not hr_bin:
+                    msg = "hackrf_transfer CLI not found on PATH or standard install directories."
+                    self._send_json(
+                        501,
+                        {"ok": False, "error": msg, "hint": diagnose_sdr_error("hackrf", msg)},
+                    )
+                    return
+
+                # Release HackRF RX stream cleanly before transmitting synthetic test frame.
+                st = streamer.status()
+                if st.get("running") and st.get("source") == "hackrf":
+                    streamer.stop()
+                    time.sleep(0.12)
+
+                tmp_path = ""
+                try:
+                    with tempfile.NamedTemporaryFile(prefix="rfscope_tx_", suffix=".cs8", delete=False) as tf:
+                        tf.write(iq_bytes)
+                        tmp_path = tf.name
+                    cmd = [
+                        hr_bin,
+                        "-t", tmp_path,
+                        "-f", str(int(round(freq_mhz * 1_000_000))),
+                        "-s", str(meta["sample_rate"]),
+                        "-a", "0",
+                        "-x", str(tx_gain),
+                    ]
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=8.0,
+                        check=False,
+                        creationflags=_windows_subprocess_flags(),
+                    )
+                except subprocess.TimeoutExpired:
+                    self._send_json(504, {"ok": False, "error": "hackrf_transfer test TX timed out."})
+                    return
+                finally:
+                    if tmp_path:
+                        try:
+                            Path(tmp_path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
+                if proc.returncode != 0:
+                    err = (proc.stderr or proc.stdout or "hackrf_transfer returned non-zero exit status").strip()
+                    self._send_json(
+                        500,
+                        {"ok": False, "error": err[:350], "hint": diagnose_sdr_error("hackrf", err)},
+                    )
+                    return
+
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "band": band_label,
+                        "freq_mhz": round(freq_mhz, 6),
+                        "tx_gain_db": tx_gain,
+                        "amp_enabled": False,
+                        **meta,
+                    },
+                )
                 return
 
             self._send_json(404, {"ok": False, "error": "Unknown API endpoint"})

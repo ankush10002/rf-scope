@@ -100,4 +100,43 @@ assert(nano.includes("#define BTN_RX_PIN        4"));
 assert(nano.includes("#define BTN_TX_PIN        5"));
 assert(nano.includes("ENABLE_BTN_TX  = false"));
 
-console.log(`ALL V3 TESTS PASSED (${totalChecks} Sub-GHz FFT checks + zero-Hindi/zero-emoji + CU8/WAV + CC1101)`);
+// v4.0 Inspector, SigMF & Decoding Chain pure checks
+const v4Code = code.slice(code.indexOf("function parseSigmfDatatype("), code.indexOf("// 5. STATE"))
+  + "\nreturn { parseSigmfDatatype, decodeRawIQBuffer, formatFromFilename, applyBandpassFilter, cc1101WhitenBytes, bitsToBytes, bytesToBits, crc8Bytes, applyDecodingChain };";
+const v4 = new Function(v4Code)();
+
+assert.deepEqual(v4.parseSigmfDatatype("ci16_le"), { fmt: "cs16", bps: 4 });
+assert.deepEqual(v4.parseSigmfDatatype("cf64_le"), { fmt: "cf64", bps: 16 });
+assert.deepEqual(v4.parseSigmfDatatype("cu8"), { fmt: "cu8", bps: 2 });
+assert.deepEqual(v4.formatFromFilename("capture.cs16"), { fmt: "cs16", bps: 4 });
+assert.deepEqual(v4.formatFromFilename("capture.cf64"), { fmt: "cf64", bps: 16 });
+
+// Raw CS16 and CF64 decode checks
+const cs16Buf = new ArrayBuffer(8);
+const dv16 = new DataView(cs16Buf);
+dv16.setInt16(0, 16384, true); dv16.setInt16(2, -16384, true);
+dv16.setInt16(4, 0, true); dv16.setInt16(6, 32767, true);
+const d16 = v4.decodeRawIQBuffer(cs16Buf, "cs16", 10);
+assert.equal(d16.I.length, 2);
+assert(Math.abs(d16.I[0] - 0.5) < 0.001 && Math.abs(d16.Q[0] + 0.5) < 0.001);
+
+const cf64Buf = new ArrayBuffer(16);
+const dv64 = new DataView(cf64Buf);
+dv64.setFloat64(0, 0.25, true); dv64.setFloat64(8, -0.75, true);
+const d64 = v4.decodeRawIQBuffer(cf64Buf, "cf64", 10);
+assert.equal(d64.I[0], 0.25); assert.equal(d64.Q[0], -0.75);
+
+// Bandpass filter smoke check
+const filt = v4.applyBandpassFilter(db.I.slice(0, 2048), db.Q.slice(0, 2048), db.fs, 2400, 40000);
+assert.equal(filt.I.length, 2048);
+
+// Decoding chain checks (Invert, Diff, Manchester, CC1101 PN9 self-inverse whitening)
+assert.equal(v4.applyDecodingChain("101100", ["invert"]).bits, "010011");
+assert.equal(v4.applyDecodingChain("100110", ["manchester"]).bits, "101");
+assert.equal(v4.applyDecodingChain("10110011", ["invert", "invert"]).bits, "10110011");
+const rawBits = v4.bytesToBits(new Uint8Array([0x5A, 0x9C, 0x31, 0x0F]));
+const whitened = v4.applyDecodingChain(rawBits, ["cc1101"]);
+const restored = v4.applyDecodingChain(whitened.bits, ["cc1101"]);
+assert.equal(restored.hex, "0x5A9C310F", "CC1101 PN9 whitening roundtrip failed");
+
+console.log(`ALL V4 TESTS PASSED (${totalChecks} Sub-GHz FFT + zero-Hindi/zero-emoji + CU8/WAV + CC1101 + Inspector/SigMF/Chains)`);
